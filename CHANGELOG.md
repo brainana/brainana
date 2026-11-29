@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **112RM-SL template** (`--output_space 112RMSL:res-05`): the McLaren et al. (2009) average of 112 rhesus monkeys, in Saleem & Logothetis stereotaxic space. It is a different image from D99. All zoo atlases are available in this space; there are no template surfaces yet.
 - **UWPaxinos atlas**: the Wisconsin rhesus parcellation (286 Paxinos regions plus cerebellum, VTA, dorsal raphe and substantia nigra), in every template space. Volume only, not on the template surfaces.
+- **Second segmentation pass for a partly missed region**: it now also runs when a cortical region is much smaller than in the template atlas, as when part of a lobe is dark under a surface coil. Set `anat.skullstripping_segmentation.fastSurferCNN.pre_inference_n4.min_label_ratio` (default 0.65; `null` turns this off). The mask sidecar's `LabelVolumeCheck` shows the smallest region.
+
+### Changed
+
+- **New T1w segmentation models**, trained on refreshed, checked labels from more sites and ages (including newborn macaques). On held-out scans the parcellation is more accurate (mean Dice 0.80 → 0.84) and the brain mask slightly so. Segmentations differ from earlier releases; do not mix them in one analysis.
 
 ### Fixed
 

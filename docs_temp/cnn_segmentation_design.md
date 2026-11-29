@@ -194,9 +194,20 @@ Measured pass-1 `MissedCm3` on the 28 test subjects: clear failures 0.87–40; 0
 | missed > `min_missed_cm3` (0.5) | failures whatever their volume | monkeyB (98% of template volume) 1.15; uwo 11–31; rockefeller 26–40 |
 | mask < 80% of template AND missed > 0.25 cm³ | mild failures, two weak signals agreeing | 032117: 0.46 missed, 75% volume |
 | no prior AND mask < 80% of template | fallback when `template_prior: false` or its registration failed | the pre-prior rule |
+| a cortical label < `min_label_ratio` (0.65) of its template share | local misses: part of one lobe left out | rockefeller 032116 with the T1w v4 models (§6.1) |
 
 A small mask the template agrees with does not trigger: 032206, 032215 (small animals,
 missed ~0) stay single-pass. Under the old volume-only rule they got a second pass.
+
+**Label volume rule** (added 2026-11-29 with the T1w v4 models). Per cortical label of the
+segmentation atlas (roiinfo `region == cortex`; 34 for ARM2): ratio = (label voxels / all
+labelled voxels) ÷ (the same in `atlas-<A>_space-NMT2Sym_res-05`). Computed on pass 1, no
+registration needed, so it also works with `template_prior: false`. A missed lobe that is
+dark under a surface coil costs the whole mask too little for `MissedCm3` to see:
+rockefeller 032116 with v4 dropped 3.5 cm³ of right lateral PFC (ratio 0.60) while the
+template measured 0.13 cm³ missed. Subcortical labels are left out: small ones
+(epithalamus, pons, pre-thalamus) range 0.5–1.5 between correct segmentations, more in
+neonates.
 
 ### 3.5 Keeping pass 2
 
@@ -277,6 +288,7 @@ but needs affine+warp composition at every site.
 | `PreInferenceN4` | `Trigger`, `Region`, `ShrinkFactor`, `BSplineFitting`, `Pass2Kept`; `Error` when pass 2 itself failed (pass 1 kept) |
 | `SegmentationCheckFailed` | the N4 or the prior failed before any decision; pass 1 kept, single pass |
 | `TemplatePrior` | `Pass1` / `Pass2` {`TemplateDice`, `MissedCm3`, `Reliable`}, final `TemplateDice`, `MissedCm3`, `Reliable`, `MinMissedCm3`, `Engine`; or `RegistrationFailed` |
+| `LabelVolumeCheck` | {`MinLabelRatio`, `Label`, `LabelsBelow`, `MinRatio`} for the final segmentation; pass 1's under `Pass1` when pass 2 was kept |
 
 Work files: `pre_inference_n4/{search_region,pre_inference_n4}.nii.gz`,
 `template_prior/template_{brain,atlas}_in_subject.nii.gz`,
@@ -292,6 +304,7 @@ anat:
         enabled: "auto"      # auto | true | false
         shrink_factor: 4
         bspline_fitting: 60  # spline distance, mm
+        min_label_ratio: 0.65  # cortical label share vs template share; null = off
       template_prior:
         enabled: true        # false skips the registration; the volume rule takes over
         min_missed_cm3: 0.5
@@ -338,6 +351,42 @@ intensity cap (§3.1), not by the two-pass logic. Visual review: before/after pa
 streamlined / final); scripts to regenerate them in `preproc/seg_repair_qc/scripts/`
 (`seg_run.py` runs one code tree's segmentation on a case list; `make_html3.py` builds
 the page).
+
+### 6.1 T1w v4 models and the label volume rule (2026-11-29)
+
+The T1w ARM2 models were retrained (v4: refreshed template-atlas labels, QC'd; 131 train /
+38 val animals, site-balanced, UNC neonates included; 29 held-out test animals; recipe in
+`fastsurfer_nn/config/T1w_ARM2_*_lia.yaml`). Old files: `FastSurferCNN_training/
+pretrained_model_bak-feb2026/`.
+
+- Held-out test (37 sessions, labels on the image grid): mean Dice 0.803 → 0.835, better on
+  37/37; cortex +0.016, subcortex +0.051, WM +0.033, CSF +0.000, mask +0.007.
+- Pipeline seg step (3.3.0 image, conform once, both model sets on the same
+  `desc-conform_T1w`; 30 subjects, one per dataset, `prep_test/brainana_test/dataset_T1w`):
+  vs labels in scanner space (11 subjects) 0.786 → 0.818, 11/11; masks barely move (median
+  mask Dice between models 0.990). Shipped step-only reproduces the full pipeline (Dice
+  0.999), the noise floor.
+- **Forcing pass 2 hurts v4**: 0.818 → 0.814, worse on 8/11 (v4 never saw this N4 in
+  training). So `enabled` stays `auto`.
+- The rockefeller 032116 regression (shipped needed pass 2, v4 pass 1 dropped right lateral
+  PFC) led to the label volume rule. Lowest cortical ratio per session with v4:
+
+| set | n | min | 5th pct | median |
+|---|---|---|---|---|
+| held-out test | 37 | 0.696 (sbri 032293, lh STG/STSd) | 0.801 | 0.859 |
+| val | 42 | 0.756 | 0.766 | 0.865 |
+| dataset_T1w | 30 | 0.484 (iscmj, input already skull-stripped), 0.604 (rockefeller), then 0.754 | — | 0.842 |
+
+  The labels themselves never go below ~0.73, so the low values are misses, not anatomy.
+  At 0.65: no test/val session triggers; rockefeller does. With the rule (only this module
+  patched into 3.3.0): rockefeller ratio 0.60 → 0.80, template Dice 0.963 → 0.968 (shipped
+  0.965), shipped-only mask 3.52 → 0.64 cm³; the 11 labelled subjects unchanged (≤ 0.0003).
+
+Tools: `scripts/scratch/seg_model_compare/` (`extract_conform.py`, `run_seg_step.py` +
+`run_seg_arm.sh` — the image's seg step with checkpoints or modules bind-mounted, run as
+root: CUDA is unavailable to `--user` in the image; `score_labels.py`, `compare_arms.py`,
+`label_ratio_calibration.py`). Data, report and figures:
+`prep_test/brainana_test/preproc/seg_model_compare/`.
 
 ## 7. Known limits
 

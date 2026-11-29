@@ -2,8 +2,8 @@
 # MODEL and DATA.{PLANE,CLASS_OPTIONS,SIZES,PADDED_SIZE,PREPROCESSING} copied from T1w_seg-ARM2_axial.pkl
 # (do not edit those unless you also retrain from scratch); the rest is the recipe.
 # Run: src/fastsurfer_nn/scripts/run_training_pipeline.sh --config src/fastsurfer_nn/config/T1w_ARM2_axial_lia.yaml
-TRAINING_DATA_DIR: /mnt/DataDrive3/xliu/monkey_training_groundtruth/FastSurferCNN_training/training_data/T1w_seg-ARM2_v3
-OUTPUT_DIR: /mnt/DataDrive3/xliu/monkey_training_groundtruth/FastSurferCNN_training/training_output/T1w_seg-ARM2_axial_lia_v3
+TRAINING_DATA_DIR: /mnt/DataDrive3/xliu/monkey_training_groundtruth/FastSurferCNN_training/training_data/T1w_seg-ARM2_v4
+OUTPUT_DIR: /mnt/DataDrive3/xliu/monkey_training_groundtruth/FastSurferCNN_training/training_output/T1w_seg-ARM2_axial_lia_v4
 MODEL:
   CROP_POSITION: top_left
   HEIGHT: 256
@@ -42,6 +42,7 @@ DATA:
     VOX_SIZE: min
   CONTRAST: T1w
   AUG_DEVICE: gpu
+  SITE_BALANCE: sqrt
   AUG:
   - Scaling
   - Rotation
@@ -81,7 +82,7 @@ DATA:
 TRAIN:
   BATCH_SIZE: 16
   ACCUM_STEPS: 1
-  NUM_EPOCHS: 60
+  NUM_EPOCHS: 40
   LOG_INTERVAL: 50
   CHECKPOINT_PERIOD: 1
   FINE_TUNE: true
