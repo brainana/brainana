@@ -139,7 +139,10 @@ def main() -> None:
     g.add_argument("--model", help="contrast key of shipped checkpoints, e.g. T1w or T2w")
     g.add_argument("--checkpoints", nargs="+", type=Path)
     p.add_argument("--data-dir", type=Path)
-    p.add_argument("--split", default="val", choices=["val", "train", "all"])
+    p.add_argument("--split", default="val", choices=["val", "train", "test", "all"])
+    p.add_argument("--compare", type=Path, default=None,
+                   help="another evaluation folder (e.g. the shipped model on the same subjects): "
+                        "writes compare.tsv / compare.md with paired per-subject differences")
     p.add_argument("--images", type=Path)
     p.add_argument("--labels", type=Path)
     p.add_argument("--subjects-file", type=Path, help="one image stem per line")
@@ -218,6 +221,15 @@ def main() -> None:
     by_site = per_subject.drop(columns=["subject"]).groupby("site").mean(numeric_only=True)
     by_site.insert(0, "n", per_subject.groupby("site").size())
     by_site.to_csv(args.out / "per_site.tsv", sep="\t")
+    ages = {}
+    ab = (args.data_dir / "age_bins.tsv") if args.data_dir else None
+    if ab is not None and ab.exists():
+        for line in ab.read_text().splitlines()[1:]:
+            parts = line.split("\t")
+            if len(parts) >= 3:
+                ages[parts[0]] = parts[2]
+    per_subject["age_bin"] = per_subject["subject"].map(ages).fillna("n/a")
+    per_subject.to_csv(args.out / "per_subject.tsv", sep="\t", index=False)
     by_name = per_label.groupby(["region", "name", "hemi"])["dice"].agg(["mean", "std", "min"])
     by_name.to_csv(args.out / "per_structure.tsv", sep="\t")
 
@@ -235,6 +247,25 @@ def main() -> None:
     md.append(line("**all**", per_subject))
     for site, df in per_subject.groupby("site"):
         md.append(line(f"{site} (n={len(df)})", df))
+    if (per_subject["age_bin"] != "n/a").any():
+        md += ["", "By age bin:", ""]
+        for b, df in per_subject[per_subject["age_bin"] != "n/a"].groupby("age_bin"):
+            md.append(line(f"{b} (n={len(df)})", df))
+    if args.compare:
+        other = pd.read_csv(args.compare / "per_subject.tsv", sep="\t").set_index("subject")
+        mine = per_subject.set_index("subject")
+        cols = [c for c in ("mean_dice", "cortex", "subcortex", "WM", "CSF", "brain_mask_dice")
+                if c in mine and c in other]
+        j = mine[cols + ["site"]].join(other[cols], rsuffix="_other", how="inner")
+        for c in cols:
+            j[f"d_{c}"] = j[c] - j[f"{c}_other"]
+        j.to_csv(args.out / "compare.tsv", sep="\t")
+        wins = int((j["d_mean_dice"] > 0).sum())
+        md += ["", f"Paired vs `{args.compare}` (n={len(j)}): this model better in {wins}/{len(j)}; "
+               f"mean difference " + ", ".join(f"{c} {j[f'd_{c}'].mean():+.4f}" for c in cols), "",
+               "By site (mean difference in mean Dice):", "",
+               "```", j.groupby("site")["d_mean_dice"].agg(["count", "mean", "min", "max"])
+               .round(4).to_string(), "```"]
     md += ["", "Weakest structures (mean over subjects):", "",
            "```", by_name.sort_values("mean").head(10).round(3).to_string(), "```"]
     (args.out / "summary.md").write_text("\n".join(md) + "\n")

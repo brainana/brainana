@@ -87,7 +87,7 @@
   <div class="cards" id="cards"></div>
   <div class="grid2">
     <div class="panel"><h3>Validation Dice</h3>
-      <p class="note">Mean per-subject foreground Dice (3-D). It picks the best checkpoint and drives early stopping. ◆ = best epoch.</p>
+      <p class="note">Mean per-subject foreground Dice (3-D), one point per finished epoch. It picks the best checkpoint and drives early stopping. ◆ = best epoch.</p>
       <div class="plot" id="p-dice"></div></div>
     <div class="panel"><h3>Training loss</h3>
       <p class="note">Dice + weighted cross-entropy, mean of each logging window. x = epoch.</p>
@@ -108,7 +108,7 @@
 
   <section class="focus" id="focus">
     <h2 id="focus-title">Details</h2>
-    <p class="sub">Click a run chip twice to focus it here.</p>
+    <p class="sub">Shows the last run you clicked. Click a chip to show only that run; Ctrl/⌘/Shift-click to compare several.</p>
     <div class="grid2">
       <div class="panel"><h3>Per-class Dice by epoch</h3>
         <p class="note">Classes sorted by their latest Dice, weakest at the top.</p>
@@ -219,6 +219,12 @@ function lineTraces(getXY, opts = {}) {
 }
 function iterX(it) { return (it.epoch - 1) + it.iter / it.iters; }
 
+function emptyNote(id, traces) {
+  // say why a plot is empty instead of leaving an old-looking frame
+  if (traces.length) return {};
+  return {annotations: [{text: 'no completed epoch yet for the selected run(s)', showarrow: false,
+    xref: 'paper', yref: 'paper', x: 0.5, y: 0.5, font: {size: 13, color: css('--muted')}}]};
+}
 function drawCharts() {
   // validation dice + best markers
   let {traces, ann} = lineTraces(r => ({x: r.epochs.map(e => e.epoch), y: r.epochs.map(e => e.val_dice)}),
@@ -229,7 +235,7 @@ function drawCharts() {
     if (b) traces.push({x: [b.epoch], y: [b.val_dice], mode: 'markers', showlegend: false, hoverinfo: 'skip',
       marker: {symbol: 'diamond', size: 13, color: color(n), line: {width: 2, color: css('--surface')}}});
   }
-  Plotly.react('p-dice', traces, layout('Dice', {annotations: ann}), CONF);
+  Plotly.react('p-dice', traces, layout('Dice', traces.length ? {annotations: ann} : emptyNote('p-dice', traces)), CONF);
 
   ({traces, ann} = lineTraces(r => ({x: r.iters.map(iterX), y: r.iters.map(i => i.loss)})));
   Plotly.react('p-loss', traces, layout('loss', {annotations: ann}), CONF);
@@ -289,11 +295,16 @@ function drawChips() {
     b.className = 'chip' + (n === focus ? ' focus' : '');
     b.setAttribute('aria-pressed', shown.has(n));
     b.innerHTML = `<span class="sw" style="background:${color(n)}"></span>${n}`;
-    b.title = 'click: show/hide · click the shown, unfocused run again: focus details';
-    b.onclick = () => {
-      if (shown.has(n) && focus !== n) focus = n;
-      else if (shown.has(n)) shown.delete(n);
-      else shown.add(n);
+    b.title = 'click: show only this run · Ctrl/⌘/Shift-click: add to / remove from the comparison';
+    b.onclick = (ev) => {
+      if (ev.ctrlKey || ev.metaKey || ev.shiftKey) {
+        if (shown.has(n) && shown.size > 1) shown.delete(n); else shown.add(n);
+        if (!shown.has(focus)) focus = [...shown][0];
+        if (shown.has(n)) focus = n;
+      } else {
+        shown = new Set([n]);
+        focus = n;
+      }
       render();
     };
     box.appendChild(b);
