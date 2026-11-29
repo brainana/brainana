@@ -154,7 +154,8 @@ Second pass when brain is missed
    Strong intensity non-uniformity (a surface coil or a strong bias field)
    can make the network leave out dark brain. After the first pass, the
    NMT2Sym template is registered to the subject; if it shows brain outside
-   the mask, the image is N4-corrected and segmented again, and the second
+   the mask, or a cortical region is much smaller than in the template atlas
+   (part of a lobe left out), the image is N4-corrected and segmented again, and the second
    result is kept only if it agrees with the template at least as well. If
    any of these checks fails, the first pass is kept. Settings:
    ``fastSurferCNN.pre_inference_n4`` and ``fastSurferCNN.template_prior``.

@@ -463,6 +463,15 @@ def validate_skullstripping_config(config: Dict[str, Any]) -> None:
                         f"{key} must be {kind}, got: {value}. "
                         f"Please fix this in your configuration file."
                     )
+            value = n4_cfg.get("min_label_ratio")
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0
+            ):
+                raise ValueError(
+                    f"Configuration error in skullstripping.fastSurferCNN.pre_inference_n4: "
+                    f"min_label_ratio must be a positive number or null, got: {value}. "
+                    f"Please fix this in your configuration file."
+                )
 
         prior_cfg = fscnn_cfg.get("template_prior")
         if prior_cfg is not None:

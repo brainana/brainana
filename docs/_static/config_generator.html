@@ -439,7 +439,7 @@ button#generate:hover{background:var(--sidebar-head);color:var(--purple-dark);bo
                                 </div>
                                 <div class="help-text">When to run the second pass.
                                     <dl class="help-opts">
-                                        <dt>auto</dt><dd>when template_prior finds more than min_missed_cm3 of missed brain, or (template_prior off) when the first mask is under 80% of the template brain</dd>
+                                        <dt>auto</dt><dd>when template_prior finds more than min_missed_cm3 of missed brain, when a cortical label is under min_label_ratio of its template share, or (template_prior off) when the first mask is under 80% of the template brain</dd>
                                         <dt>true</dt><dd>always</dd>
                                         <dt>false</dt><dd>never</dd>
                                     </dl>
@@ -465,6 +465,16 @@ button#generate:hover{background:var(--sidebar-head);color:var(--purple-dark);bo
                                     </span>
                                 </div>
                                 <span class="help-text">N4 B-spline spline distance for this pass, mm; finer than bias_correction's 150, which is one span across a macaque head</span>
+                            </div>
+                            <div class="param-block">
+                                <div class="param-row">
+                                    <span class="param-check"></span>
+                                    <label for="anat_skullstripping_segmentation_fastSurferCNN_pre_inference_n4_min_label_ratio">min_label_ratio</label>
+                                    <span class="param-control">
+                                        <input type="number" id="anat_skullstripping_segmentation_fastSurferCNN_pre_inference_n4_min_label_ratio" name="anat_skullstripping_segmentation_fastSurferCNN_pre_inference_n4_min_label_ratio" value="0.65" step="0.05" min="0">
+                                    </span>
+                                </div>
+                                <span class="help-text">"auto" also runs the second pass when a cortical label's share of the brain is under this fraction of its share in the template atlas: part of a lobe was left out</span>
                             </div>
                         </div>
                         <div id="anat_skullstripping_segmentation_fastSurferCNN_template_prior_options" class="advanced-subgroup">
@@ -1128,7 +1138,8 @@ button#generate:hover{background:var(--sidebar-head);color:var(--purple-dark);bo
                         pre_inference_n4: {
                             enabled: "auto",
                             shrink_factor: 4,
-                            bspline_fitting: 60
+                            bspline_fitting: 60,
+                            min_label_ratio: 0.65
                         },
                         template_prior: {
                             enabled: true,
@@ -1608,7 +1619,8 @@ button#generate:hover{background:var(--sidebar-head);color:var(--purple-dark);bo
                 config.anat.skullstripping_segmentation.fastSurferCNN.pre_inference_n4 = {
                     enabled: _n4Enabled === 'auto' ? 'auto' : _n4Enabled === 'true',
                     shrink_factor: parseInt(document.getElementById('anat_skullstripping_segmentation_fastSurferCNN_pre_inference_n4_shrink_factor').value),
-                    bspline_fitting: parseInt(document.getElementById('anat_skullstripping_segmentation_fastSurferCNN_pre_inference_n4_bspline_fitting').value)
+                    bspline_fitting: parseInt(document.getElementById('anat_skullstripping_segmentation_fastSurferCNN_pre_inference_n4_bspline_fitting').value),
+                    min_label_ratio: (() => { const v = document.getElementById('anat_skullstripping_segmentation_fastSurferCNN_pre_inference_n4_min_label_ratio').value; return v === '' ? null : parseFloat(v); })()
                 };
                 config.anat.skullstripping_segmentation.fastSurferCNN.template_prior = {
                     enabled: document.getElementById('anat_skullstripping_segmentation_fastSurferCNN_template_prior_enabled').checked,
