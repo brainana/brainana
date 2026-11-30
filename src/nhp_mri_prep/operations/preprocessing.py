@@ -392,6 +392,7 @@ def conform_to_template(
     rigid_method: str = "flirt",
     emit_full_fov: bool = False,
     config: Optional[Dict[str, Any]] = None,
+    contrast: str = "T1w",
 ) -> Dict[str, str]:
     """Conform input image to template space using rigid registration.
 
@@ -419,6 +420,8 @@ def conform_to_template(
             extra image is a leaf output that no downstream step consumes.
         config: Pipeline configuration, forwarded to the skullstripping pass so it
             honours general.gpu_device (None: defaults, i.e. "auto").
+        contrast: Anatomical contrast ('T1w' or 'T2w') of ``imagef``; picks the
+            skullstripping model for ``modal='anat'``.
 
     Returns:
         Dictionary with output file paths:
@@ -489,6 +492,7 @@ def conform_to_template(
                     output_name="brain_for_conform.nii.gz",
                     config=config,
                     logger=logger,
+                    contrast=contrast,
                 )
 
                 # Get the brain mask and brain-extracted image paths
@@ -1450,8 +1454,13 @@ def apply_segmentation(
     output_name: str,
     config: Dict[str, Any],
     logger: Optional[logging.Logger] = None,
+    contrast: str = "T1w",
 ) -> Dict[str, str]:
     """Perform brain segmentation using fastsurfer_nn.
+
+    ``contrast`` (T1w, T2w) selects the CNN model unless
+    ``fastSurferCNN.model`` names one, and the template the brain-coverage check
+    registers. The V1 white-matter fix (T1w templates, surfaces only) runs for T1w only.
 
     This function performs multi-class atlas segmentation using fastsurfer_nn,
     which produces a brain mask, segmentation, and optionally a hemimask.
@@ -1545,9 +1554,15 @@ def apply_segmentation(
         gpu_device = config.get("general", {}).get("gpu_device")
         if gpu_device is None:
             gpu_device = fscnn_cfg.get("gpu_device", "auto")
+        if contrast != "T1w" and fix_roi_wm:
+            if fscnn_cfg.get("fix_roi_wm") is True or fscnn_cfg.get("fix_V1_WM") is True:
+                logger.warning(f"Segmentation: V1 WM fix is T1w-only; skipped for {contrast}")
+            fix_roi_wm = False
         segmentation_kwargs = {
             "input_image": image_path,
             "modal": modal,
+            "contrast": contrast,
+            "model": fscnn_cfg.get("model", "auto"),
             "output_dir": temp_output_dir,
             "device_id": gpu_device,
             "logger": logger,
@@ -1972,6 +1987,15 @@ def _intensity_cap_check(image_path: Path, logger: logging.Logger) -> Dict[str, 
     return qc
 
 
+def _segmentation_model_name(segmentation_kwargs: Dict[str, Any]) -> str:
+    """The CNN model a segmentation ran with, as its checkpoint stem (e.g. T2w_seg-ARM2)."""
+    from fastsurfer_nn.inference.segmentation import SEG_MODELS
+
+    model = segmentation_kwargs.get("model")
+    key = model if model and model != "auto" else segmentation_kwargs.get("contrast", "T1w")
+    return SEG_MODELS.get(key, key).replace("_planexxx.pkl", "")
+
+
 def _anat_segmentation_checks(
     *,
     image_path: Path,
@@ -2007,6 +2031,7 @@ def _anat_segmentation_checks(
     qc: Dict[str, Any] = _intensity_cap_check(image_path, logger)
     qc.update(_mask_volume_check(result["brain_mask"], config, logger))
     qc["SegmentationPasses"] = 1
+    qc["SegmentationModel"] = _segmentation_model_name(segmentation_kwargs)
 
     n4_cfg = fscnn_cfg.get("pre_inference_n4") or {}
     n4_mode = n4_cfg.get("enabled", "auto")
@@ -2114,6 +2139,7 @@ def _anat_segmentation_checks(
                 prior = register_template_prior(
                     reframe(n4_path, frame, work_dir / "template_prior" / "n4_in_nmt2sym_world.nii.gz"),
                     work_dir / "template_prior", result["atlas_name"], config, logger,
+                    contrast=segmentation_kwargs.get("contrast", "T1w"),
                 )
                 prior_qc["Engine"] = prior.engine
             except Exception as e:  # noqa: BLE001 - the prior is a check, never a failure
@@ -2248,6 +2274,7 @@ def apply_skullstripping(
     output_name: str,
     config: Optional[Dict[str, Any]] = None,
     logger: Optional[logging.Logger] = None,
+    contrast: str = "T1w",
 ) -> Dict[str, str]:
     """Perform skullstripping using nhp_skullstrip_nn.
 
@@ -2262,6 +2289,7 @@ def apply_skullstripping(
         config: Configuration dictionary (optional). If provided, should have structure
                 {modal: {'skullstripping': {'gpu_device': ...}}}. If None, uses defaults.
         logger: Logger instance (optional)
+        contrast: Anatomical contrast ('T1w' or 'T2w'); picks the anat model
 
     Returns:
         Dictionary with output file paths:
@@ -2319,6 +2347,7 @@ def apply_skullstripping(
                 output_path=str(brain_mask_path),
                 device_id=dev,
                 logger=logger,
+                contrast=contrast,
             ),
             resolve_device(device_id),
             "skull-strip network",

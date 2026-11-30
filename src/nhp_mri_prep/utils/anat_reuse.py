@@ -13,6 +13,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 BRAIN_SUFFIX = "_space-T1w_desc-preproc_T1w_brain.nii.gz"
+# The primary anatomical is the T1w, or the T2w of a T2w-only subject (its outputs are
+# in space-T2w). A secondary T2w (space-T1w_..._T2w_brain) is not a reference: the
+# space and the suffix must name the same contrast.
+BRAIN_RE = re.compile(r"^(?P<prefix>.+)_space-(?P<m>T[12]w)_desc-preproc_(?P=m)_brain\.nii\.gz$")
 
 
 class AnatReuseError(RuntimeError):
@@ -37,7 +41,7 @@ def previous_output_space(anat_dir: Union[str, Path]) -> Optional[str]:
     """
     anat_dir = Path(anat_dir)
     for sidecar in sorted(
-        anat_dir.glob("sub-*/**/anat/*_from-T1w_to-*_mode-image_xfm.json")
+        anat_dir.glob("sub-*/**/anat/*_from-T[12]w_to-*_mode-image_xfm.json")
     ):
         space = _output_space_in(sidecar)
         if space:
@@ -92,23 +96,26 @@ def collect_anat_outputs(
     label = space_label_for(output_space)
 
     rows: List[Dict[str, Any]] = []
-    for brain in sorted(anat_dir.glob(f"sub-*/**/anat/*{BRAIN_SUFFIX}")):
+    for brain in sorted(anat_dir.glob("sub-*/**/anat/*_desc-preproc_T?w_brain.nii.gz")):
+        m = BRAIN_RE.match(brain.name)
+        if not m:
+            continue
         rel = brain.relative_to(anat_dir).parts
         sub = rel[0][len("sub-") :]
         ses = rel[1][len("ses-") :] if rel[1].startswith("ses-") else ""
-        prefix = brain.name[: -len(BRAIN_SUFFIX)]
+        prefix, mod = m.group("prefix"), m.group("m")
         d = brain.parent
         row: Dict[str, Any] = {
             "sub": sub,
             "ses": ses,
             "brain": str(brain),
-            "bids_name": f"{prefix}_T1w.nii.gz",
+            "bids_name": f"{prefix}_{mod}.nii.gz",
         }
-        fwd = _one(list(d.glob(f"{prefix}_from-T1w_to-{label}_mode-image_xfm.*")))
-        inv = _one(list(d.glob(f"{prefix}_from-{label}_to-T1w_mode-image_xfm.*")))
+        fwd = _one(list(d.glob(f"{prefix}_from-{mod}_to-{label}_mode-image_xfm.*")))
+        inv = _one(list(d.glob(f"{prefix}_from-{label}_to-{mod}_mode-image_xfm.*")))
         if fwd and inv:
             row.update(xfm_fwd=str(fwd), xfm_inv=str(inv))
-        for seg in sorted(d.glob(f"{prefix}_space-T1w_desc-brain_atlas*.nii.gz")):
+        for seg in sorted(d.glob(f"{prefix}_space-{mod}_desc-brain_atlas*.nii.gz")):
             lut = seg.with_name(seg.name[: -len(".nii.gz")] + ".tsv")
             if lut.is_file():
                 row.update(seg=str(seg), lut=str(lut))
@@ -116,7 +123,8 @@ def collect_anat_outputs(
         rows.append(row)
     if not rows:
         raise AnatReuseError(
-            f"no '*{BRAIN_SUFFIX}' under {anat_dir}/sub-*/[ses-*/]anat"
+            f"no '*{BRAIN_SUFFIX}' (or space-T2w T2w-only equivalent) under "
+            f"{anat_dir}/sub-*/[ses-*/]anat"
         )
 
     fastsurfer = []

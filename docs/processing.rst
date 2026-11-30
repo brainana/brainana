@@ -216,6 +216,24 @@ When T2w data are present, Brainana can coregister T2w to the
 preprocessed T1w with an ANTs rigid registration.
 
 
+Subjects with only a T2w
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+A subject with a T2w but no T1w (after subject and session filters) is processed from
+its T2w (``anat.primary_modality: auto``, the default). The T2w runs the anatomical
+steps above with T2w skull stripping and segmentation models and is registered to the
+template's T2w image. Outputs are in T2w space (``space-T2w``), and functional runs use
+the T2w as their anatomical reference. Surface reconstruction needs a T1w and is skipped.
+
+Only NMT2Sym and MEBRAINS have a T2w template, so ``template.output_space`` must be one
+of them (see :doc:`template_atlas_zoo`). With another template or a custom file,
+discovery stops and names these subjects: filter them out, or set
+``anat.primary_modality: t1w`` to skip their anatomical processing.
+
+The T2w segmentation models are less accurate than the T1w models (mean Dice on
+held-out scans 0.77 vs 0.84). When a subject has both, the T1w is always the reference.
+
+
 Surface reconstruction
 ----------------------
 

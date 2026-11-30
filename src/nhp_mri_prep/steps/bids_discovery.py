@@ -123,6 +123,63 @@ def _select_anat_files(layout, anat_filters, bids_dir: Path, sub: str) -> List[A
     return selected
 
 
+def _assign_anat_roles(anatomical_jobs: List[Dict[str, Any]], config: Dict[str, Any]) -> None:
+    """Tag every T2w job with ``anat_role``: "primary" or "secondary".
+
+    A T2w is primary -- it runs the full anatomical chain in place of a T1w -- when
+    ``anat.primary_modality`` is "auto" and its subject has no T1w among the jobs, i.e.
+    after the subject/session filters. Decided per subject, not per session: a T2w-only
+    session of a subject with a T1w elsewhere stays secondary and is registered to that
+    T1w across sessions, so every session of a subject shares one reference contrast
+    (which the longitudinal and subject-level modes rely on). ``primary_modality: t1w``
+    keeps every T2w secondary (a T2w-only subject then stops after anatomical selection).
+
+    T2w-primary subjects register to the template's T2w image; when the output space
+    has none, raise naming those subjects.
+    """
+    anat_config = config.get("anat") or {}
+    primary_modality = anat_config.get("primary_modality") or get_nested_config_value(
+        get_default_config(), "anat.primary_modality"
+    )
+    t1w_subjects = {j["subject_id"] for j in anatomical_jobs if j.get("suffix") == "T1w"}
+    t2w_primary_subjects = set()
+    for job in anatomical_jobs:
+        if job.get("suffix") != "T2w":
+            continue
+        primary = primary_modality == "auto" and job["subject_id"] not in t1w_subjects
+        job["anat_role"] = "primary" if primary else "secondary"
+        if primary:
+            t2w_primary_subjects.add(job["subject_id"])
+
+    if not t2w_primary_subjects:
+        return
+    from nhp_mri_prep.utils.templates import resolve_template
+
+    output_space = (config.get("template") or {}).get("output_space") or (
+        get_nested_config_value(get_default_config(), "template.output_space")
+    )
+    subs = ", ".join(f"sub-{s}" for s in sorted(t2w_primary_subjects))
+    from nhp_mri_prep.utils.templates import is_custom_template_path
+
+    if is_custom_template_path(str(output_space)):
+        # A T2w registered to a template of unknown contrast fails quietly; refuse.
+        raise ValueError(
+            f"Subjects with T2w but no T1w ({subs}) are processed from their T2w, which "
+            f"needs a T2w template, but template.output_space is a custom file "
+            f"({output_space}). Use NMT2Sym or MEBRAINS, filter these subjects out, or set "
+            f"anat.primary_modality: t1w to skip their anatomical processing."
+        )
+    try:
+        resolve_template(output_space, contrast="T2w")
+    except ValueError as e:
+        raise ValueError(
+            f"Subjects with T2w but no T1w ({subs}) are processed from their T2w, "
+            f"which needs a T2w template: {e} Use template.output_space NMT2Sym or "
+            f"MEBRAINS, filter these subjects out, or set anat.primary_modality: t1w to "
+            f"skip their anatomical processing."
+        ) from e
+
+
 def discover_bids_dataset(
     bids_dir: Path,
     config: Dict[str, Any],
@@ -158,6 +215,8 @@ def discover_bids_dataset(
         - run: Run number (for func, None for anat)
         - entities: Full BIDS entities dictionary
         - needs_synthesis: Whether multiple T1w runs need synthesis (anat only)
+        - anat_role: T2w only -- "primary" (T2w-only subject, full anatomical chain)
+          or "secondary" (registered to the subject's T1w); see _assign_anat_roles
     """
     bids_dir = Path(bids_dir)
     resolved_bids_dir = bids_dir.resolve()
@@ -570,6 +629,8 @@ def discover_bids_dataset(
                                 "needs_t1w_registration": has_t1w_in_session,  # Flag for special T2w processing
                             }
                             anatomical_jobs.append(job)
+
+    _assign_anat_roles(anatomical_jobs, config)
 
     # Discover functional files (skip if anat_only is True)
     if not anat_only:

@@ -674,6 +674,17 @@ def print_summary(
     t2w_jobs = [j for j in anat_jobs if j.get("suffix") == "T2w"]
     _print_modality_summary("T1w", t1w_jobs, synthesis_type="t1w")
     _print_modality_summary("T2w", t2w_jobs, synthesis_type="t2w")
+    t2w_primary_subjects = sorted(
+        {j.get("subject_id") for j in t2w_jobs if j.get("anat_role") == "primary"}
+    )
+    if t2w_primary_subjects:
+        print(
+            f"  T2w as primary anatomical (no T1w): "
+            f"{_pluralize(len(t2w_primary_subjects), 'subject')} "
+            f"({', '.join(t2w_primary_subjects[:10])}"
+            f"{' ...' if len(t2w_primary_subjects) > 10 else ''}); "
+            f"no surface reconstruction for these"
+        )
 
     # Functional summary (BOLD is currently 1:1 with jobs)
     print("\nFunctional data:")

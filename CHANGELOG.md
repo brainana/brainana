@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **112RM-SL template** (`--output_space 112RMSL:res-05`): the McLaren et al. (2009) average of 112 rhesus monkeys, in Saleem & Logothetis stereotaxic space. It is a different image from D99. All zoo atlases are available in this space; there are no template surfaces yet.
 - **UWPaxinos atlas**: the Wisconsin rhesus parcellation (286 Paxinos regions plus cerebellum, VTA, dorsal raphe and substantia nigra), in every template space. Volume only, not on the template surfaces.
 - **Second segmentation pass for a partly missed region**: it now also runs when a cortical region is much smaller than in the template atlas, as when part of a lobe is dark under a surface coil. Set `anat.skullstripping_segmentation.fastSurferCNN.pre_inference_n4.min_label_ratio` (default 0.65; `null` turns this off). The mask sidecar's `LabelVolumeCheck` shows the smallest region.
+- **Subjects with only a T2w are processed**: their T2w runs the anatomical pipeline (skull stripping, segmentation, template registration, atlases) with new T2w segmentation models, and serves as the functional reference. Surface reconstruction is skipped. Needs `--output_space` NMT2Sym or MEBRAINS; set `anat.primary_modality: t1w` for the previous behavior.
+- **T2w templates**: MEBRAINS (`res-04`, `res-05`, the original MEBRAINS T2) and NMT2Sym (`res-025`, `res-05`, `res-1`; a synthetic average of PRIME-DE T2w scans, not part of NMT v2). Each has a JSON sidecar stating its source.
+- **`SegmentationModel`** in the brain mask sidecar names the segmentation model used (e.g. `T2w_seg-ARM2`).
 
 ### Changed
 

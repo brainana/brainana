@@ -93,7 +93,8 @@ workflow FUNC_WF {
     def registration_enabled = paramResolver.getYamlBool("registration.enabled", true)
     
     // Helper functions
-    def isT1wFile = channelHelpers.isT1wFile
+    // Anatomical reference: the T1w, or the T2w of a T2w-only subject
+    def isPrimaryAnatFile = channelHelpers.isPrimaryAnatFile
     def passThroughFunc = channelHelpers.passThroughFunc
     def findUnmatched = channelHelpers.findUnmatchedFunc
     
@@ -271,7 +272,7 @@ workflow FUNC_WF {
     def func_anat_selection = channelHelpers.performFuncAnatomicalSelection(
         func_after_coreg,
         anat_after_bias_brain,
-        isT1wFile,
+        isPrimaryAnatFile,
         findUnmatched,
         dummy_anat
     )
@@ -731,11 +732,13 @@ workflow FUNC_WF {
         def tsnr_base = func_apply_reg
             .map { sub, ses, run_id, bold, boldref, bids_name ->
                 def files = (bold instanceof List) ? bold : [bold]
+                // Anatomical space: space-T1w, or space-T2w for a T2w-only subject
+                def isAnatSpace = { f -> "${f}".contains('space-T1w_') || "${f}".contains('space-T2w_') }
                 def t1w = files.find { f ->
-                    "${f}".contains('space-T1w') && "${f}".contains('desc-preproc') && "${f}".endsWith('_bold.nii.gz')
+                    isAnatSpace(f) && "${f}".contains('desc-preproc') && "${f}".endsWith('_bold.nii.gz')
                 }
                 def tmpl = files.find { f ->
-                    "${f}".contains('space-') && !"${f}".contains('space-T1w') && "${f}".contains('desc-preproc') && "${f}".endsWith('_bold.nii.gz')
+                    "${f}".contains('space-') && !isAnatSpace(f) && "${f}".contains('desc-preproc') && "${f}".endsWith('_bold.nii.gz')
                 }
                 def other = files.find { f ->
                     !"${f}".contains('space-') && "${f}".contains('desc-preproc') && "${f}".endsWith('_bold.nii.gz')
@@ -743,7 +746,8 @@ workflow FUNC_WF {
                 def bold_sel = t1w ?: tmpl ?: other ?: files.last()
                 def m = ("${bold_sel}" =~ /space-([^_]+)/)
                 def space_token = m.find() ? m.group(1) : null
-                def space_label = (space_token == 'T1w') ? 'T1w' : (space_token ? 'template' : 'other')
+                // 'T1w' labels the anatomical space (space-T1w or space-T2w) for the steps below
+                def space_label = (space_token in ['T1w', 'T2w']) ? 'T1w' : (space_token ? 'template' : 'other')
                 [sub, ses, run_id, bold_sel, bids_name, space_label, space_token]
             }
 

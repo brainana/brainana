@@ -30,6 +30,7 @@ anat:
   #   template per subject and a base-seeded longitudinal surface reconstruction
   #   per session, so surfaces share one mesh across timepoints. Requires
   #   anat.surface_reconstruction.enabled and >=2 sessions with anatomy.
+  primary_modality: "auto"  # str: which anatomical runs the full anatomical chain ("auto", "t1w"). "auto" = the T1w; for a subject with no T1w (after BIDS filtering), its T2w (skull stripping, segmentation, template registration, atlases, functional reference; no surface reconstruction; needs template.output_space NMT2Sym or MEBRAINS, the templates with a T2w image). "t1w" = T1w only; a T2w-only subject stops after discovery
   conform:
     enabled: true  # HIGHLY RECOMMENDED: bool: conform input image to template space using FLIRT rigid registration
   skullstripping_segmentation:
@@ -37,6 +38,7 @@ anat:
     method: "fastSurferCNN" 
     fastSurferCNN:
       gpu_device: "auto"  # int (>= -1) or "auto": GPU device ID (-1 = CPU, "auto" = auto-select)
+      model: "auto"  # str: segmentation model ("auto", "T1w", "T2w", "T2wExvivo"). "auto" = the model of the image's contrast (T1w or T2w); "T2wExvivo" = the ex vivo T2w model, used only when asked for
       batch_size: 8  # int: batch size for inference (>= 1)
       plane_weight_coronal: 0.4  # float: weight for coronal plane (0.0-1.0)
       plane_weight_axial: 0.4  # float: weight for axial plane (0.0-1.0)

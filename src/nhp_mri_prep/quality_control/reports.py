@@ -1220,8 +1220,13 @@ class HtmlGenerator:
         )
 
     @staticmethod
-    def _build_anat_methods_paragraph(config: Dict[str, Any], has_t2w: bool) -> tuple:
+    def _build_anat_methods_paragraph(
+        config: Dict[str, Any], has_t2w: bool, t2w_primary: bool = False
+    ) -> tuple:
         """Build anatomical preprocessing paragraphs dynamically from config.
+
+        ``t2w_primary``: the subject has no T1w, so its T2w ran the anatomical pipeline
+        in place of one (anat.primary_modality: auto).
 
         Returns:
             (t1w_text, t2w_text): t2w_text is None when has_t2w is False.
@@ -1292,6 +1297,22 @@ class HtmlGenerator:
             "As with the T1w, when multiple T2w images existed per session or subject, a single "
             "synthesized T2w was created."
         ]
+
+        if t2w_primary:
+            t2w.append(
+                "No T1w was available for this subject, so the T2w went through the steps "
+                "above in place of a T1w, with T2w-specific skullstripping and segmentation "
+                "models and registration to the template's T2w image; its outputs are in "
+                "T2w space (space-T2w)."
+            )
+            if get_nested_config_value(
+                config, "anat.surface_reconstruction.enabled", True
+            ):
+                t2w.append(
+                    "Cortical surface reconstruction, which requires a T1w, was not "
+                    "performed."
+                )
+            return " ".join(t1w), " ".join(t2w)
 
         t2w.append(
             "The T2w was rigidly coregistered to the T1w space using ANTs (Avants et al., 2008)."
@@ -1405,11 +1426,23 @@ class HtmlGenerator:
                 max(int(sfc.get("t2w", 0) or 0), int(sfc.get("t2w_processed", 0) or 0))
                 > 0
             )
+            has_t1w = (
+                max(int(sfc.get("t1w", 0) or 0), int(sfc.get("t1w_processed", 0) or 0))
+                > 0
+            )
         else:
             anat_counts = HtmlGenerator._count_anatomical_by_modality(
                 report_data.get("organized_snapshots", {}).get("anatomical", {})
             )
             has_t2w = anat_counts.get("t2w", 0) > 0
+            has_t1w = anat_counts.get("t1w", 0) > 0
+        # A T2w-only subject: its T2w was the primary anatomical (anat.primary_modality: auto)
+        t2w_primary = (
+            has_t2w
+            and not has_t1w
+            and isinstance(config, dict)
+            and get_nested_config_value(config, "anat.primary_modality", "auto") == "auto"
+        )
 
         parts = []
 
@@ -1428,7 +1461,7 @@ class HtmlGenerator:
         parts.append('<h3 class="methods-subtitle">Anatomical data preprocessing</h3>')
         if isinstance(config, dict):
             t1w_text, t2w_text = HtmlGenerator._build_anat_methods_paragraph(
-                config, has_t2w
+                config, has_t2w, t2w_primary
             )
             if has_t2w:
                 parts.append('<h4 class="methods-subsubtitle">T1w preprocessing</h4>')

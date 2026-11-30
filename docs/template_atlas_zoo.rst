@@ -55,6 +55,12 @@ template and/or resolution (e.g. ``NMT2Sym:res-05``) via the
        (a different image from D99). No template surfaces yet
      - ``res-05``
 
+**T2w templates.** NMT2Sym and MEBRAINS also ship a T2w image, used for subjects that
+have only a T2w (see :doc:`processing`). The MEBRAINS T2w is the original MEBRAINS T2
+template. The NMT2Sym T2w is *synthetic*, not part of NMT v2: an average of 61 PRIME-DE
+T2w scans brought to NMT2Sym through each subject's T1w registration. A JSON sidecar next
+to each file records its source.
+
 You can also give a path to your own ``.nii``/``.nii.gz`` template; outputs then use the
 space label ``template`` and no atlases are backprojected (see :ref:`custom-template`).
 

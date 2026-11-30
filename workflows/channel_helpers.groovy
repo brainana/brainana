@@ -105,6 +105,23 @@ def isT1wFile = { sub, ses, file, bids_name ->
 }
 
 /**
+ * Filter predicate for a primary anatomical: the basename's BIDS suffix is T1w or T2w.
+ *
+ * The anatomical chain's outputs are the T1w of a subject that has one, else the
+ * T2w of a T2w-only subject (anat.primary_modality: auto). Secondary T2w never reach
+ * that chain's channels, so a T2w suffix there is a primary one. Same suffix-token
+ * rule as isT1wFile (so T1wT2wCombined, space-T1w_*_bold and xfm names never match).
+ *
+ * @return true if the file's BIDS suffix is T1w or T2w, false otherwise
+ */
+def isPrimaryAnatFile = { sub, ses, file, bids_name ->
+    def base = new File(bids_name.toString()).name
+    def stem = base.replaceAll(/\.nii\.gz$/, '').replaceAll(/\.nii$/, '')
+    def tokens = stem.tokenize('_')
+    tokens && (tokens[-1] == 'T1w' || tokens[-1] == 'T2w')
+}
+
+/**
  * Pass-through mapping helper for anatomical (preserves channel structure when step is disabled)
  * 
  * @param sub Subject ID
@@ -477,6 +494,7 @@ return [
     getSingleFilePath: getSingleFilePath,
     normalizeBidsNiftiTemplate: normalizeBidsNiftiTemplate,
     isT1wFile: isT1wFile,
+    isPrimaryAnatFile: isPrimaryAnatFile,
     passThroughAnat: passThroughAnat,
     passThroughFunc: passThroughFunc,
     findUnmatchedFunc: findUnmatchedFunc,

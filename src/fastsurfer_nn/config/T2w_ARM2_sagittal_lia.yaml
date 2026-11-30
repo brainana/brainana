@@ -2,8 +2,8 @@
 # MODEL and DATA.{PLANE,CLASS_OPTIONS,SIZES,PADDED_SIZE,PREPROCESSING} copied from T1w_seg-ARM2_sagittal.pkl
 # (do not edit those unless you also retrain from scratch); the rest is the recipe.
 # Run: src/fastsurfer_nn/scripts/run_training_pipeline.sh --config src/fastsurfer_nn/config/T2w_ARM2_sagittal_lia.yaml
-TRAINING_DATA_DIR: /mnt/DataDrive3/xliu/monkey_training_groundtruth/FastSurferCNN_training/training_data/T2w_seg-ARM2
-OUTPUT_DIR: /mnt/DataDrive3/xliu/monkey_training_groundtruth/FastSurferCNN_training/training_output/T2w_seg-ARM2_sagittal_lia_v1
+TRAINING_DATA_DIR: /mnt/DataDrive3/xliu/monkey_training_groundtruth/FastSurferCNN_training/training_data/T2w_seg-ARM2_v2
+OUTPUT_DIR: /mnt/DataDrive3/xliu/monkey_training_groundtruth/FastSurferCNN_training/training_output/T2w_seg-ARM2_sagittal_lia_v2
 MODEL:
   CROP_POSITION: top_left
   HEIGHT: 256
@@ -82,7 +82,7 @@ DATA:
 TRAIN:
   BATCH_SIZE: 16
   ACCUM_STEPS: 1
-  NUM_EPOCHS: 60
+  NUM_EPOCHS: 40
   LOG_INTERVAL: 50
   CHECKPOINT_PERIOD: 1
   FINE_TUNE: true
@@ -99,7 +99,7 @@ TRAIN:
   SNAPSHOT_SLICES: 4
   MONITOR: true
   NUM_WORKERS: 3
-  PRETRAINED_MODEL: T1w_seg-ARM2_sagittal.pkl
+  PRETRAINED_MODEL: /home/star/github/brainana/src/fastsurfer_nn/pretrained_model/T1w_seg-ARM2_sagittal.pkl
 OPTIMIZER:
   OPTIMIZING_METHOD: adamW
   BASE_LR: 0.001

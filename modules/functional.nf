@@ -979,11 +979,13 @@ process FUNC_COMPUTE_REGISTRATION {
     
     # Generate BIDS-compliant output filename
     # Determine space name based on target_type:
-    # - If target_type == 'anat': space is T1w (func registered to anatomical space)
+    # - If target_type == 'anat': the anatomical's own space -- T1w, or T2w for a T2w-only
+    #   subject (the BIDS suffix of the anatomical brain, e.g. ..._T2w_brain.nii.gz)
     # - If target_type == 'template': space is template_name (func registered directly to template)
     template_name = space_label_for(effective_output_space)
     if target_type == 'anat':
-        space_name = "T1w"
+        from nhp_mri_prep.utils.nextflow import detect_modality
+        space_name = detect_modality(Path(anat_brain_path_str).name)
     else:
         space_name = template_name
     
@@ -1109,7 +1111,7 @@ process FUNC_APPLY_TRANSFORMS {
     tuple val(subject_id), val(session_id), val(run_identifier), path("*target_final.nii.gz"), emit: reference
     // Intermediate output for sequential transforms QC: [sub, ses, run_id, func_tmean_anat, anat_reff, bids_name]
     // Only emitted when is_sequential=True, empty otherwise
-    tuple val(subject_id), val(session_id), val(run_identifier), path("*space-T1w_desc-func2anat_boldref.nii.gz"), path("*_desc-func2anat_reference.nii.gz"), val(bids_name), emit: intermediate_output, optional: true
+    tuple val(subject_id), val(session_id), val(run_identifier), path("*space-T?w_desc-func2anat_boldref.nii.gz"), path("*_desc-func2anat_reference.nii.gz"), val(bids_name), emit: intermediate_output, optional: true
     path "*.json", emit: metadata
     
     script:
@@ -1133,6 +1135,9 @@ import logging
 config = load_config('${config_file}')
 effective_output_space = config.get('template', {}).get('output_space', 'NMT2Sym:res-05')
 template_name = space_label_for(effective_output_space)
+
+# Anatomical target spaces: the T1w, or the T2w of a T2w-only subject
+ANAT_SPACES = ('T1w', 'T2w')
 
 # Resolve the template path once for template-space sidecars (best-effort)
 try:
@@ -1237,11 +1242,11 @@ has_anat_brain = not ('.dummy' in str(ref_from_func_reg_input) or 'template' in 
 # Handle anat2template_xfm - may be a single file or space-separated string
 anat2template_xfm_str = '${anat2template_xfm}'
 if ' ' in anat2template_xfm_str:
-    # Multiple files - get the forward transform (from-T1w_to-*)
+    # Multiple files - get the forward transform (from-T1w_to-* / from-T2w_to-*)
     anat2template_files = [Path(f.strip()) for f in anat2template_xfm_str.split() if f.strip()]
     anat2template_transform_path = None
     for f in anat2template_files:
-        if 'from-T1w_to-' in str(f) or 'from-anat_to-' in str(f):
+        if 'from-T1w_to-' in str(f) or 'from-T2w_to-' in str(f) or 'from-anat_to-' in str(f):
             anat2template_transform_path = f
             break
     if anat2template_transform_path is None:
@@ -1261,7 +1266,7 @@ is_dummy_anat_reg = '.dummy' in str(ref_from_anat_reg_input) or not ref_from_ana
 # Sequential transforms: func2anat (to T1w) then anat2template (to template)
 # Conditions: target space is T1w AND both anat2template transform and reference exist
 is_sequential = (
-    target_space == 'T1w' and 
+    target_space in ANAT_SPACES and 
     not is_dummy_anat2template and 
     not is_dummy_anat_reg
 )
@@ -1270,10 +1275,10 @@ print(f"INFO: Transform application mode - target_space={target_space}, is_seque
       f"is_dummy_anat2template={is_dummy_anat2template}, is_dummy_anat_reg={is_dummy_anat_reg}", file=sys.stderr)
 
 # If target space is T1w but sequential transform files are missing, warn and fallback to single transform
-if target_space == 'T1w' and (is_dummy_anat2template or is_dummy_anat_reg):
+if target_space in ANAT_SPACES and (is_dummy_anat2template or is_dummy_anat_reg):
     logger.warning(
-        f"Target space is T1w but anat2template transform or reference is missing. "
-        f"Applying single transform to T1w only. "
+        f"Target space is {target_space} but anat2template transform or reference is missing. "
+        f"Applying single transform to {target_space} only. "
         f"anat2template_xfm dummy: {is_dummy_anat2template}, ref_from_anat_reg dummy: {is_dummy_anat_reg}"
     )
     is_sequential = False
@@ -1310,7 +1315,7 @@ if is_sequential:
     print(f"INFO: Anat reg reference file exists: {ref_from_anat_reg_input}, size: {file_size_anat} bytes", file=sys.stderr)
     
     # Step 1: Apply func2anat transform
-    anat_target_name = "T1w"
+    anat_target_name = target_space
     # Resample ref_from_func_reg to func resolution if needed
     if config.get("registration.keep_func_resolution", True):
         anat_reff = working_dir / "target_res-func_for_apply_transforms.nii.gz"
@@ -1495,8 +1500,8 @@ else:
     print(f"INFO: Applying single transform: func2{target_space}", file=sys.stderr)
     
     # Use parsed target space for BIDS naming
-    if target_space == 'T1w':
-        target_name = "T1w"
+    if target_space in ANAT_SPACES:
+        target_name = target_space
     else:
         target_name = target_space  # Should be template name
     
@@ -1604,7 +1609,7 @@ else:
 
 # Save metadata
 # Determine target_type for metadata (inferred from target_space)
-metadata_target_type = 'anat' if target_space == 'T1w' else 'template'
+metadata_target_type = 'anat' if target_space in ANAT_SPACES else 'template'
 metadata_target2template = is_sequential  # True if sequential transforms were applied
 
 save_metadata({

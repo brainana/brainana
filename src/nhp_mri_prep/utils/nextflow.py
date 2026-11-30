@@ -223,12 +223,12 @@ def detect_modality(bids_naming_template: Union[str, Path]) -> str:
         Modality string: 'T1w' or 'T2w' (defaults to 'T1w' if not detected)
     """
     original_stem = get_filename_stem(bids_naming_template)
-    modality = "T1w"  # default
-    if "_T2w" in original_stem or original_stem.endswith("_T2w"):
-        modality = "T2w"
-    elif "_T1w" in original_stem or original_stem.endswith("_T1w"):
-        modality = "T1w"
-    return modality
+    # The BIDS suffix is the last token that is a modality; entities such as
+    # "acq-T2w" or derived names like "T1wT2wCombined" must not decide it.
+    for token in reversed(original_stem.split("_")):
+        if token in ("T1w", "T2w"):
+            return token
+    return "T1w"  # default
 
 
 def save_metadata(

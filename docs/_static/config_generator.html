@@ -317,6 +317,25 @@ button#generate:hover{background:var(--sidebar-head);color:var(--purple-dark);bo
                     <span class="help-note">session_longitudinal needs surface_reconstruction enabled and at least 2 sessions.</span>
                 </div>
             </div>
+            <div class="param-block">
+                <div class="param-row">
+                    <span class="param-check"></span>
+                    <label for="anat_primary_modality">primary_modality</label>
+                    <span class="param-control">
+                        <select id="anat_primary_modality" name="anat_primary_modality">
+                            <option value="auto" selected>auto</option>
+                            <option value="t1w">t1w</option>
+                        </select>
+                    </span>
+                </div>
+                <div class="help-text">Which anatomical image runs the full anatomical processing.
+                    <dl class="help-opts">
+                        <dt>auto</dt><dd>the T1w; for a subject with no T1w, its T2w (no surface reconstruction)</dd>
+                        <dt>t1w</dt><dd>T1w only; a subject with only T2w gets no anatomical processing</dd>
+                    </dl>
+                    <span class="help-note">A T2w-only subject needs output_space NMT2Sym or MEBRAINS (the templates with a T2w image).</span>
+                </div>
+            </div>
             <div class="step">
                 <div class="param-row">
                     <span class="param-check"><input type="checkbox" id="anat_conform_enabled" name="anat_conform_enabled" checked></span>
@@ -347,6 +366,26 @@ button#generate:hover{background:var(--sidebar-head);color:var(--purple-dark);bo
                     </div>
                     <div id="anat_skullstripping_segmentation_fastSurferCNN_options" class="advanced-subgroup">
                         <h4 class="advanced-subgroup-title">fastSurferCNN</h4>
+                        <div class="param-block">
+                            <div class="param-row">
+                                <span class="param-check"></span>
+                                <label for="anat_skullstripping_segmentation_fastSurferCNN_model">model</label>
+                                <span class="param-control">
+                                    <select id="anat_skullstripping_segmentation_fastSurferCNN_model" name="anat_skullstripping_segmentation_fastSurferCNN_model">
+                                        <option value="auto" selected>auto</option>
+                                        <option value="T1w">T1w</option>
+                                        <option value="T2w">T2w</option>
+                                        <option value="T2wExvivo">T2wExvivo</option>
+                                    </select>
+                                </span>
+                            </div>
+                            <div class="help-text">Segmentation model.
+                                <dl class="help-opts">
+                                    <dt>auto</dt><dd>the model of the image's contrast (T1w or T2w)</dd>
+                                    <dt>T2wExvivo</dt><dd>ex vivo T2w; used only when chosen here</dd>
+                                </dl>
+                            </div>
+                        </div>
                         <div class="param-block">
                             <div class="param-row">
                                 <span class="param-check"></span>
@@ -1123,12 +1162,14 @@ button#generate:hover{background:var(--sidebar-head);color:var(--purple-dark);bo
             },
             anat: {
                 synthesis_level: "subject",
+                primary_modality: "auto",
                 conform: { enabled: true },
                 skullstripping_segmentation: {
                     enabled: true,
                     method: "fastSurferCNN",
                     fastSurferCNN: {
                         gpu_device: "auto",
+                        model: "auto",
                         batch_size: 8,
                         plane_weight_coronal: 0.4,
                         plane_weight_axial: 0.4,
@@ -1600,14 +1641,16 @@ button#generate:hover{background:var(--sidebar-head);color:var(--purple-dark);bo
             // Template
             config.template.output_space = document.getElementById('template_output_space').value || defaults.template.output_space;
             
-            // Anatomical (order matches defaults.yaml: synthesis_level, conform, skullstripping_segmentation, bias_correction, surface_reconstruction)
+            // Anatomical (order matches defaults.yaml: synthesis_level, primary_modality, conform, skullstripping_segmentation, bias_correction, surface_reconstruction)
             config.anat.synthesis_level = document.getElementById('anat_synthesis_level').value;
+            config.anat.primary_modality = document.getElementById('anat_primary_modality').value;
             config.anat.conform.enabled = document.getElementById('anat_conform_enabled').checked;
             
             config.anat.skullstripping_segmentation.enabled = document.getElementById('anat_skullstripping_segmentation_enabled').checked;
             config.anat.skullstripping_segmentation.method = document.getElementById('anat_skullstripping_segmentation_method').value;
             if (config.anat.skullstripping_segmentation.method === 'fastSurferCNN') {
                 config.anat.skullstripping_segmentation.fastSurferCNN.gpu_device = config.general.gpu_device;
+                config.anat.skullstripping_segmentation.fastSurferCNN.model = document.getElementById('anat_skullstripping_segmentation_fastSurferCNN_model').value;
                 config.anat.skullstripping_segmentation.fastSurferCNN.batch_size = parseInt(document.getElementById('anat_skullstripping_segmentation_fastSurferCNN_batch_size').value);
                 config.anat.skullstripping_segmentation.fastSurferCNN.plane_weight_coronal = parseFloat(document.getElementById('anat_skullstripping_segmentation_fastSurferCNN_plane_weight_coronal').value);
                 config.anat.skullstripping_segmentation.fastSurferCNN.plane_weight_axial = parseFloat(document.getElementById('anat_skullstripping_segmentation_fastSurferCNN_plane_weight_axial').value);

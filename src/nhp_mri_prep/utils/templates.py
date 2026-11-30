@@ -87,6 +87,32 @@ def _extract_res_from_atlas_path(path: Path) -> Optional[str]:
     return None
 
 
+TEMPLATE_CONTRASTS = ("T1w", "T2w")
+
+
+def _with_contrast(t1w_path: str, contrast: str, template_spec: str) -> str:
+    """The ``contrast`` counterpart of a catalogued (T1w) template file."""
+    if contrast == "T1w":
+        return t1w_path
+    if contrast not in TEMPLATE_CONTRASTS:
+        raise ValueError(
+            f"Unknown template contrast '{contrast}'; expected one of {TEMPLATE_CONTRASTS}"
+        )
+    path = Path(t1w_path)
+    parts = path.name.split("_")
+    if "T1w" not in parts:
+        raise ValueError(f"Template file has no T1w token: {path.name}")
+    parts[parts.index("T1w")] = contrast
+    candidate = path.with_name("_".join(parts))
+    if not candidate.is_file():
+        raise ValueError(
+            f"No {contrast} template for output space '{template_spec}' "
+            f"(expected {candidate.name}). {contrast} templates ship for NMT2Sym "
+            f"(res-05, res-1, res-025) and MEBRAINS (res-04, res-05)."
+        )
+    return str(candidate)
+
+
 class TemplateManager:
     """Manages template discovery and resolution."""
 
@@ -259,8 +285,18 @@ class TemplateManager:
             result[name] = sorted(filtered_specs)
         return result
 
-    def resolve_template(self, template_spec: Optional[str] = None) -> str:
+    def resolve_template(
+        self, template_spec: Optional[str] = None, contrast: str = "T1w"
+    ) -> str:
         """Resolve template specification to file path.
+
+        ``contrast`` (T1w, T2w) picks the template image of that contrast. Templates are
+        catalogued by their T1w files; the T2w one is the same name with ``_T1w`` ->
+        ``_T2w``. NMT2Sym (res-05, res-1, res-025; a synthetic average of PRIME-DE T2w,
+        see its .json sidecar) and MEBRAINS (res-04, res-05; the original MEBRAINS T2)
+        ship one. A missing T2w counterpart is an error, never a fallback to the T1w
+        image. A custom template file is returned as given: its contrast is the user's
+        responsibility (discovery refuses one for T2w-only subjects).
 
         Args:
             template_spec: Specification like:
@@ -294,6 +330,11 @@ class TemplateManager:
                 raise ValueError(f"Custom template file not found: '{template_spec}'")
             resolved = str(custom_path.resolve())
             logger.debug(f"System: using custom template file - {resolved}")
+            if contrast != "T1w":
+                logger.warning(
+                    f"Template: custom template {custom_path.name} is used as is for a "
+                    f"{contrast} image; its contrast must match ({contrast})"
+                )
             return resolved
 
         logger.debug(f"System: resolving template spec - {template_spec}")
@@ -324,7 +365,7 @@ class TemplateManager:
             logger.debug(
                 f"System: resolved template spec '{template_spec}' to best match '{best_match}'"
             )
-            return available_specs[best_match]
+            return _with_contrast(available_specs[best_match], contrast, template_spec)
 
         # If no match found, list available options
         available_specs_list = sorted(available_specs.keys())
@@ -525,7 +566,7 @@ def get_template_manager(template_dir: Optional[str] = None) -> TemplateManager:
 
 
 # Wrapper functions for backward compatibility
-def resolve_template(template_spec: Optional[str] = None) -> str:
+def resolve_template(template_spec: Optional[str] = None, contrast: str = "T1w") -> str:
     """Resolve template specification to file path.
 
     Wrapper function that uses the global TemplateManager instance.
@@ -533,6 +574,7 @@ def resolve_template(template_spec: Optional[str] = None) -> str:
     Args:
         template_spec: Specification like "NMT2Sym:res-05:brain"
                       If None, uses default "NMT2Sym:res-05:brain"
+        contrast: Template contrast (T1w, T2w); see TemplateManager.resolve_template
 
     Returns:
         Absolute path to template file
@@ -540,7 +582,7 @@ def resolve_template(template_spec: Optional[str] = None) -> str:
     Raises:
         ValueError: If specification is invalid or not found
     """
-    return get_template_manager().resolve_template(template_spec)
+    return get_template_manager().resolve_template(template_spec, contrast=contrast)
 
 
 def resolve_template_file(template_spec: Optional[str] = None) -> str:

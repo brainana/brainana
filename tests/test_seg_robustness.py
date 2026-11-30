@@ -307,9 +307,9 @@ def test_search_region_holds_the_brain_and_drops_the_air():
         PRIOR_TEMPLATE_BRAINMASK, PRIOR_TEMPLATE_HEAD, _template_file, search_region,
     )
 
-    head_img = nib.load(str(_template_file(PRIOR_TEMPLATE_HEAD)))
+    head_img = nib.load(str(_template_file(PRIOR_TEMPLATE_HEAD.format(contrast="T1w"))))
     brain = np.asanyarray(nib.load(str(_template_file(PRIOR_TEMPLATE_BRAINMASK))).dataobj) > 0
-    region, _ = search_region(_template_file(PRIOR_TEMPLATE_HEAD))
+    region, _ = search_region(_template_file(PRIOR_TEMPLATE_HEAD.format(contrast="T1w")))
     air = np.asanyarray(head_img.dataobj) < 1e-3
     air &= ~__import__("scipy.ndimage", fromlist=["x"]).binary_dilation(~air, iterations=3)
     # The fit region may miss dark surface voxels open to the outside (hole
@@ -332,7 +332,7 @@ def prior_env(seg_env, monkeypatch):
     calls, roi_calls = [], []
     state["region_inputs"], state["roi_kwargs"] = [], []
 
-    def fake_register(image_path, work_dir, atlas_name, config, logger):
+    def fake_register(image_path, work_dir, atlas_name, config, logger, contrast="T1w"):
         calls.append(Path(image_path).name)
         return _prior(template, np.where(template, 7, 0))
 

@@ -280,6 +280,32 @@ def test_a_declared_deviation_is_not_a_violation(name, deviation):
     assert validate_output_name(name) == []
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "sub-01_ses-a_space-T2w_desc-preproc_T2w.nii.gz",
+        "sub-01_ses-a_space-T2w_desc-preproc_T2w_brain.nii.gz",
+        "sub-01_ses-a_space-T2w_desc-brain_mask.nii.gz",
+        "sub-01_ses-a_space-T2w_desc-brain_atlasARM2.nii.gz",
+        "sub-01_ses-a_from-T2w_to-NMT2Sym_mode-image_xfm.h5",
+        "sub-01_ses-a_from-NMT2Sym_to-T2w_mode-image_xfm.h5",
+        "atlas-ARM2_space-T2w_sub-01_ses-a.nii.gz",
+        "sub-01_ses-a_task-rest_run-1_space-T2w_desc-preproc_bold.nii.gz",
+        "sub-01_ses-a_task-rest_run-1_from-bold_to-T2w_mode-image_xfm.h5",
+    ],
+)
+def test_t2w_primary_names_are_clean(name):
+    """A T2w-only subject's outputs are in its own T2w space (space-T2w)."""
+    assert validate_output_name(name) == []
+
+
+def test_t2w_primary_atlas_keeps_its_frame_token_in_place():
+    assert (
+        _rename_to_scanner_space("atlas-ARM2_space-T2w_sub-01_ses-a.nii.gz")
+        == "atlas-ARM2_space-scanner_sub-01_ses-a.nii.gz"
+    )
+
+
 # --------------------------------------------------------------------------- #
 # The tables themselves
 # --------------------------------------------------------------------------- #

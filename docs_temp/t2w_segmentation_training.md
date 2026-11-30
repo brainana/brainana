@@ -82,6 +82,16 @@ Data: T2w images from brainana runs are already resampled onto their T1w
 (`monkey_unet_prep/4_build_modal_set.py`; QC overlays on the T2w also catch bad T2w→T1w
 registrations).
 
+### Label source (2026-11-25): brainana's template atlas, not the CNN
+
+The T2w label is brainana's template atlas in T1w scanner space (`atlas_space-scanner`, the same
+source as the T1w label refresh), moved to T2w scanner space with brainana's T2w↔T1w rigid. Not
+the T1w CNN segmentation: ARM2 parcels are defined by template correspondence; a T2w model trained
+on CNN labels would estimate an estimate (capped by the T1w CNN); the network averages
+subject-to-subject registration noise by itself; T1w and T2w models share one ground truth. The
+CNN label is kept only as a QC signal (per-session agreement, `QC_order.tsv`): registration and
+network fail independently, so low agreement marks a session to look at first.
+
 ### Label projection into T2w scanner space (2026-11-24)
 
 Training T2w are the raw acquisitions (brainana `space-T2wScanner_T2w` = BIDS T2w). The label is
@@ -105,3 +115,40 @@ FLIRT .mat, converted with `sitk_rigid_registration.fsl_mat_to_world_affine`) �
 `TrainingMonitor` writes `<OUTPUT_DIR>/monitor/{metrics.jsonl,status.json,snapshots/}`;
 `python -m fastsurfer_nn.scripts.training_dashboard --root <training_output>` serves a live page
 (port 8765, plotly from the installed package, offline) and `--export report.html` a static copy.
+
+## 7. T2w models v2 and the T2w-only path (2026-11-30)
+
+**Models.** `T2w_seg-ARM2_{coronal,axial,sagittal}.pkl` fine-tuned from the T1w v4 checkpoints
+(data `T2w_seg-ARM2_v2`, UNC capped at 100 sessions, 40 epochs; YAMLs
+`src/fastsurfer_nn/config/T2w_ARM2_*_lia.yaml`). Best val Dice per view: coronal 0.714, axial
+0.718, sagittal 0.742. Test, 3 views: mean 0.774 (cortex .788, subcortex .769, WM .734, CSF .700,
+mask .939). Better than the T1w model run on the same T2w (0.071) on 30/30 sessions; −0.065 vs the
+T1w model on the T1w of the same sessions. The per-label volume trigger (0.65) fires on 0 test
+and 1 val session (UNC sub-033, 1 month, 0.53), so the T1w threshold is kept for T2w.
+
+**Path.** `anat.primary_modality: auto` (`bids_discovery._assign_anat_roles`): per subject, a T2w
+is primary when the subject has no T1w after filters; it runs the T1w chain with
+`contrast="T2w"` (skull-strip model, `SEG_MODELS["T2w"]`, template prior on
+`tpl-NMT2Sym_res-05_T2w`), registers to `templates._with_contrast(spec, "T2w")`, and outputs in
+`space-T2w`. No surfaces. Custom templates and zoo templates without a T2w are refused in
+discovery. The mask sidecar's `SegmentationModel` names the checkpoint stem.
+
+**Templates** (`macaque/monkey_unet_prep/tools/build_t2w_template.py`):
+* NMT2Sym (synthetic): `space-NMT2Sym_desc-preproc_T2w` from PRIME-DE brainana v3.1.0, one session
+  per animal, minus badQC / `EXCLUDE_SUBJECTS` / T2w QC failures and the user's `QC_failed`
+  marks (`unet_training_dataset/T2w_template/QC/QC.tsv`). Each image ÷ its brain median;
+  outliers = r with a first-pass median < median − 3·1.4826·MAD (68 in, 7 dropped, 61 kept,
+  list in `T2w_inputs.tsv`); mean; scaled so the brain p99 equals the T1w template's (float32).
+  res-1: Gaussian anti-alias σ = √(s_out² − s_in²)/2.355 then cubic B-spline; res-025: B-spline.
+  Brain = head × that resolution's T1w brain mask. Interior r(T1w, T2w) −0.80 to −0.84;
+  r(new, old synthetic) 0.88.
+* MEBRAINS: the original T2 (`res-04`, same grid as the zoo T1w); `res-05` by the same
+  anti-alias + B-spline (this method reproduces the zoo res-05 T1w at r = 0.995).
+* Sidecars state the source ("Synthetic … NOT an original NMT v2 template" / original MEBRAINS,
+  CC BY-NC-SA).
+
+**End-to-end** (`dataset_T2wonly`: ucdavis032125, unc031, devT2w; anat only): NMT2Sym:res-05,
+MEBRAINS:res-05 and res-04 all succeed, 1 pass, template-prior Dice 0.963–0.979, masks equal
+across templates. ARM2 atlas in scanner space vs the old-template NMT2Sym run: 0.87–0.89 per
+label (0.97 brain) for the new NMT2Sym T2w; 0.67–0.81 (0.91–0.95) for MEBRAINS — a different
+registration, and MEBRAINS's ARM2 is itself warped from NMT2Sym.

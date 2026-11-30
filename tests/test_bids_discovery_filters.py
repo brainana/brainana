@@ -15,6 +15,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import List
 
+import pytest
+
 from nhp_mri_prep.nextflow_scripts.discover_bids_for_nextflow import (
     _scan_bids_layout,
 )
@@ -157,3 +159,91 @@ def test_validator_reports_non_magnitude_anat_as_not_processed(tmp_path):
     skipped = [p for f in findings if f.code == "BIDS202" for p in f.paths]
     assert skipped == [phase]
     assert any("part-phase" in f.detail for f in findings if f.code == "BIDS202")
+
+
+# --------------------------------------------------------------------------- #
+# anat_role: a T2w-only subject's T2w is the primary anatomical
+# --------------------------------------------------------------------------- #
+
+
+def _roles(anat_jobs):
+    return {
+        (j["subject_id"], j["session_id"]): j["anat_role"]
+        for j in anat_jobs
+        if j["suffix"] == "T2w"
+    }
+
+
+def test_t2w_only_subject_is_primary(tmp_path):
+    _make(
+        tmp_path,
+        [
+            "sub-01/ses-a/anat/sub-01_ses-a_T2w.nii.gz",
+            "sub-02/ses-a/anat/sub-02_ses-a_T1w.nii.gz",
+            "sub-02/ses-a/anat/sub-02_ses-a_T2w.nii.gz",
+        ],
+    )
+    for level in ("session", "subject"):
+        anat, _ = _discover(tmp_path, level)
+        assert _roles(anat) == {("01", "a"): "primary", ("02", "a"): "secondary"}
+        t2w_01 = next(j for j in anat if j["subject_id"] == "01")
+        assert not t2w_01.get("needs_t1w_registration")
+        assert "anat_role" not in next(j for j in anat if j["suffix"] == "T1w")
+
+
+def test_t2w_only_session_of_a_subject_with_t1w_stays_secondary(tmp_path):
+    """Per subject, not per session: the T2w-only session registers to the T1w."""
+    _make(
+        tmp_path,
+        [
+            "sub-01/ses-a/anat/sub-01_ses-a_T1w.nii.gz",
+            "sub-01/ses-b/anat/sub-01_ses-b_T2w.nii.gz",
+        ],
+    )
+    anat, _ = _discover(tmp_path, "session")
+    assert _roles(anat) == {("01", "b"): "secondary"}
+
+
+def test_session_filter_decides_the_role(tmp_path):
+    """Roles are decided after filtering: the T1w session is not in this run."""
+    _make(
+        tmp_path,
+        [
+            "sub-01/ses-a/anat/sub-01_ses-a_T1w.nii.gz",
+            "sub-01/ses-b/anat/sub-01_ses-b_T2w.nii.gz",
+        ],
+    )
+    anat, _ = discover_bids_dataset(
+        tmp_path, {"anat": {"synthesis_level": "session"}}, sessions=["b"]
+    )
+    assert _roles(anat) == {("01", "b"): "primary"}
+
+
+def test_primary_modality_t1w_keeps_t2w_secondary(tmp_path):
+    _make(tmp_path, ["sub-01/ses-a/anat/sub-01_ses-a_T2w.nii.gz"])
+    anat, _ = discover_bids_dataset(
+        tmp_path,
+        {"anat": {"synthesis_level": "session", "primary_modality": "t1w"}},
+    )
+    assert _roles(anat) == {("01", "a"): "secondary"}
+
+
+def test_t2w_only_subject_needs_a_t2w_template(tmp_path):
+    _make(tmp_path, ["sub-07/ses-a/anat/sub-07_ses-a_T2w.nii.gz"])
+    with pytest.raises(ValueError, match=r"sub-07.*T2w template"):
+        discover_bids_dataset(
+            tmp_path,
+            {
+                "anat": {"synthesis_level": "session"},
+                "template": {"output_space": "Yerkes19:res-05"},  # no T2w template
+            },
+        )
+    # Not an error when no subject needs the T2w template
+    _make(tmp_path, ["sub-07/ses-a/anat/sub-07_ses-a_T1w.nii.gz"])
+    discover_bids_dataset(
+        tmp_path,
+        {
+            "anat": {"synthesis_level": "session"},
+            "template": {"output_space": "MEBRAINS:res-05"},
+        },
+    )

@@ -55,7 +55,7 @@ def main() -> int:
         args.anat_from, args.output_dir, [f["id"] for f in found["fastsurfer"]]
     )
     print(
-        f"Reusing anatomy from {args.anat_from}: {len(found['anat'])} T1w session(s), "
+        f"Reusing anatomy from {args.anat_from}: {len(found['anat'])} anatomical session(s), "
         f"{len(found['fastsurfer'])} surface subject(s) ({len(linked)} linked)"
     )
     return 0
