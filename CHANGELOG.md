@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Subjects with only a T2w are processed**: their T2w runs the anatomical pipeline (skull stripping, segmentation, template registration, atlases) with new T2w segmentation models, and serves as the functional reference. Surface reconstruction is skipped. Needs `--output_space` NMT2Sym or MEBRAINS; set `anat.primary_modality: t1w` for the previous behavior.
 - **T2w templates**: MEBRAINS (`res-04`, `res-05`, the original MEBRAINS T2) and NMT2Sym (`res-025`, `res-05`, `res-1`; a synthetic average of PRIME-DE T2w scans, not part of NMT v2). Each has a JSON sidecar stating its source.
 - **`SegmentationModel`** in the brain mask sidecar names the segmentation model used (e.g. `T2w_seg-ARM2`).
+- **MEBRAINS CT in NMT2Sym space** (`template_zoo/template/NMT2Sym/tpl-NMT2Sym_res-05_desc-MEBRAINS_CT.nii.gz`): a skull reference image. Its field of view is larger than the T1w template's; the pipeline does not use it.
 
 ### Changed
 
