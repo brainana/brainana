@@ -14,7 +14,6 @@
 
 # IMPORTS
 from collections.abc import Callable, Sequence
-from typing import Optional
 
 import h5py
 from pathlib import Path
@@ -179,7 +178,7 @@ class SliceDataset(Dataset):
         self._hdf5_file = None
 
         self.index = []  # (size, idx)
-        subjects, subj_idx = [], []
+        subjects = []
         with h5py.File(self.dataset_path, "r") as hf:
             for size in cfg.DATA.SIZES:
                 key = f"{size}"

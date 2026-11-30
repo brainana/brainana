@@ -271,7 +271,10 @@ def test_split_is_animal_level(tmp_path):
             (tmp_path / "images" / f"{stem}.nii.gz").write_bytes(b"")
             (tmp_path / "labels" / f"{stem}_atlas-ARM2.nii.gz").write_bytes(b"")
     train, val = split_data(tmp_path, val_split=0.2, seed=1)
-    animal = lambda s: s.split("_ses-")[0]
+
+    def animal(s):
+        return s.split("_ses-")[0]
+
     assert {animal(s) for s in train}.isdisjoint({animal(s) for s in val})
     assert len(val) == 6
     with pytest.raises(SystemExit):  # never silently replace an existing split

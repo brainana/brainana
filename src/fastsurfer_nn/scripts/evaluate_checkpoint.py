@@ -26,7 +26,6 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import shutil
 import sys
 import tempfile
 import time
@@ -118,7 +117,7 @@ def list_subjects(args) -> list[tuple[str, Path, Path]]:
         img_dir, lab_dir = args.images, args.labels
         names = None
     if args.subjects_file:
-        names = [l.strip() for l in args.subjects_file.read_text().splitlines() if l.strip()]
+        names = [line.strip() for line in args.subjects_file.read_text().splitlines() if line.strip()]
     if names is None:
         names = sorted(p.name[:-7] for p in img_dir.glob("*.nii.gz") if not p.name.startswith("._"))
     out = []
