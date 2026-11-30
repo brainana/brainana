@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+
+## [4.0.0] - 2026-11-30
+
+### Upgrading from 3.3.0
+
+New segmentation models change every brain mask, segmentation and atlas map; re-run rather than mixing 3.x and 4.0.0 output in one analysis.
+
+- **Subjects with only a T2w are now processed** instead of stopping after discovery. Set `anat.primary_modality: t1w` to keep the previous behavior.
+- **Connectome Workbench is no longer needed.**
+
 ### Added
 
 - **112RM-SL template** (`--output_space 112RMSL:res-05`): the McLaren et al. (2009) average of 112 rhesus monkeys, in Saleem & Logothetis stereotaxic space. It is a different image from D99. All zoo atlases are available in this space; there are no template surfaces yet.

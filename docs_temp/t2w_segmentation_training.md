@@ -146,6 +146,9 @@ discovery. The mask sidecar's `SegmentationModel` names the checkpoint stem.
   anti-alias + B-spline (this method reproduces the zoo res-05 T1w at r = 0.995).
 * Sidecars state the source ("Synthetic … NOT an original NMT v2 template" / original MEBRAINS,
   CC BY-NC-SA).
+* NMT2Sym `res-05_desc-MEBRAINS_CT` (added for 4.0.0, made by the user): the MEBRAINS CT warped
+  to NMT2Sym. It has its own 168×196×140 grid, larger than the T1w's 128×156×100, so it is not
+  voxel-aligned with the T1w. Re-saved float64 → float32 (max change 3e-5). Not read by the pipeline.
 
 **End-to-end** (`dataset_T2wonly`: ucdavis032125, unc031, devT2w; anat only): NMT2Sym:res-05,
 MEBRAINS:res-05 and res-04 all succeed, 1 pass, template-prior Dice 0.963–0.979, masks equal

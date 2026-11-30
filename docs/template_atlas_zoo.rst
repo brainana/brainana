@@ -61,6 +61,11 @@ template. The NMT2Sym T2w is *synthetic*, not part of NMT v2: an average of 61 P
 T2w scans brought to NMT2Sym through each subject's T1w registration. A JSON sidecar next
 to each file records its source.
 
+**CT.** NMT2Sym also ships the MEBRAINS CT warped to NMT2Sym
+(``tpl-NMT2Sym_res-05_desc-MEBRAINS_CT.nii.gz``), as a skull reference. Its field of view is
+larger than the T1w template's, so resample it before comparing voxel by voxel. The pipeline
+does not use it.
+
 You can also give a path to your own ``.nii``/``.nii.gz`` template; outputs then use the
 space label ``template`` and no atlases are backprojected (see :ref:`custom-template`).
 
