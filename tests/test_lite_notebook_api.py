@@ -372,11 +372,12 @@ def test_sparse_checkout_keeps_the_editable_install_inputs():
             modules <= kept
         ), f"allowlist drops {package} modules: {sorted(modules - kept)[:5]}"
 
-    # fastSurferCNN inference weights: the default skullstripping method needs these.
+    # fastSurferCNN T1w inference weights: the default skullstripping method needs these.
+    # Lite segments a T1w only, so the T2w models are left out to keep the checkout lean.
     weights = {
         p
         for p in _tracked_files()
-        if p.startswith("src/fastsurfer_nn/pretrained_model/")
+        if p.startswith("src/fastsurfer_nn/pretrained_model/T1w_")
     }
     assert weights and weights <= kept, "allowlist drops the fastSurferCNN weights"
 
