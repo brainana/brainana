@@ -160,8 +160,6 @@ docs = [
     "sphinxext-opengraph>=0.9",
 ]
 
-# System dependencies (not Python packages): Connectome Workbench (wb_command) for QC surface snapshots
-# Install: apt install connectome-workbench (Debian/Ubuntu) or see https://humanconnectome.org/software/connectome-workbench
 
 [project.urls]
 Homepage = "https://github.com/brainana/brainana"
@@ -182,7 +180,6 @@ include = ["nhp_mri_prep*", "fastsurfer_nn*", "fastsurfer_surfrecon*", "nhp_skul
 "nhp_mri_prep" = [
     "config/*.yaml",
     "config/*.html",
-    "quality_control/resources/*.scene",
 ]
 "fastsurfer_nn" = [
     "config/*.yaml",

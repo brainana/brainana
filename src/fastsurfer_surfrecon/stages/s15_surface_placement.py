@@ -170,7 +170,7 @@ class SurfacePlacement(HemisphereStage):
             else:
                 raise FileNotFoundError(f"pial.T1 not found for {self.hemi}")
 
-        # Create GIFTI surfaces for downstream QC (with CRAS-applied coordinates).
+        # GIFTI copies of the final surfaces (CRAS applied, scanner coordinates) for other tools.
         # Guard on the binary surface existing: on a resume over an older subject tree,
         # `inflated` may be absent (s12/s14 skip when their primary outputs already exist),
         # and converting a missing surface would crash mris_convert.

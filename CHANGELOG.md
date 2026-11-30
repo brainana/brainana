@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Surface reconstruction QC figure** (`desc-surfReconTissueSeg`): white (blue) and pial (red) outlines are now drawn on slices spread across each brain and cropped to it, so no panel is empty. Connectome Workbench is no longer needed.
 - **New T1w segmentation models**, trained on refreshed, checked labels from more sites and ages (including newborn macaques). On held-out scans the parcellation is more accurate (mean Dice 0.80 → 0.84) and the brain mask slightly so. Segmentations differ from earlier releases; do not mix them in one analysis.
 
 ### Fixed

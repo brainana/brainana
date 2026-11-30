@@ -75,7 +75,7 @@ Several processes have much higher peak_vmem than peak_rss due to mapped librari
 - FUNC_COMPUTE_CONFORM: 16.7 GB vmem
 - FUNC_COMPUTE_BRAIN_MASK: 12.6 GB vmem
 - QC_SURF_RECON_TISSUE_SEG: 11.5 GB vmem
-- QC_CORTICAL_SURF_AND_MEASURES: up to 60 GB vmem (Connectome Workbench)
+- QC_CORTICAL_SURF_AND_MEASURES: up to 60 GB vmem (surfplot / VTK under Xvfb)
 
 Physical RAM is better reflected by peak_rss; vmem is mainly for reference.
 
@@ -144,7 +144,9 @@ Recommended values are based on the **maximum peak_rss across all five datasets*
    - ANAT_CONFORM: 6 GB → 8 GB (D2 max 6.7 GB)
    - FUNC_APPLY_TRANSFORMS: 12 GB → 16 GB (D3 max 14.6 GB)
    - FUNC_MOTION_CORRECTION: explicit 6 GB (D5 max 3.1 GB; default 2 GB too low for mcflirt on 4D BOLD)
-   - QC_CORTICAL_SURF_AND_MEASURES: 2 GB → 4 GB (wb_command spikes)
+   - QC_CORTICAL_SURF_AND_MEASURES: 2 GB → 4 GB (VTK render spikes)
+   - QC_SURF_RECON_TISSUE_SEG: 2 CPU / 4 GB → 1 CPU / 2 GB once Workbench was replaced by
+     matplotlib mesh slicing (~1 GB peak_rss on a 186³ volume)
    - Others: keep current or adjust from table above
 
 ### 5.2 Docker
