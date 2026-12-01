@@ -1141,6 +1141,8 @@ SURF_T1W_WINDOW_PCT = (5, 95)
 
 # The two in-plane voxel axes (horizontal, vertical) for a slice normal to axis 0, 1, 2.
 _IN_PLANE = ((1, 2), (0, 2), (0, 1))
+# Slice axis of each figure row, top to bottom: axial, sagittal, coronal (as create_overlay_grid_3xN).
+_ROW_AXES = (2, 0, 1)
 
 
 def _mesh_plane_segments(
@@ -1196,7 +1198,7 @@ def create_surf_recon_tissue_seg_qc(
     Generate surface reconstruction tissue segmentation quality control visualization.
 
     Draws the white (blue) and pial (red) surfaces of both hemispheres as outlines on
-    ``mri/norm.mgz``: one row each of sagittal, coronal and axial slices, placed across
+    ``mri/norm.mgz``: one row each of axial, sagittal and coronal slices, placed across
     the brain and cropped to it. Outlines are exact intersections of the surface meshes
     with each slice plane.
 
@@ -1268,13 +1270,13 @@ def create_surf_recon_tissue_seg_qc(
             3, num_slices, figsize=(fig_w, fig_h), squeeze=False, facecolor="black"
         )
 
-        # Rows: sagittal (axis 0), coronal (axis 1), axial (axis 2).
-        for ax_i, (h_ax, v_ax) in enumerate(_IN_PLANE):
+        for row, ax_i in enumerate(_ROW_AXES):
+            h_ax, v_ax = _IN_PLANE[ax_i]
             span = hi[ax_i] - lo[ax_i]
             positions = np.round(
                 np.linspace(lo[ax_i] + trim * span, hi[ax_i] - trim * span, num_slices)
             ).astype(int)
-            for ax, k in zip(axes[ax_i], positions):
+            for ax, k in zip(axes[row], positions):
                 ax.imshow(
                     np.take(vol, k, axis=ax_i).T,  # rows = v_ax, cols = h_ax
                     cmap="gray",

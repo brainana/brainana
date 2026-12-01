@@ -127,6 +127,21 @@ def test_figure_is_written(tmp_path):
     assert out.stat().st_size > 0
 
 
+def test_rows_are_axial_sagittal_coronal(tmp_path, monkeypatch):
+    """Same row order as the other 3-row QC figures (create_overlay_grid_3xN)."""
+    from matplotlib.figure import Figure
+
+    saved = {}
+    monkeypatch.setattr(Figure, "savefig", lambda fig, *a, **k: saved.setdefault("fig", fig))
+    subj = tmp_path / "sub-01"
+    _fake_subject(subj)
+    create_surf_recon_tissue_seg_qc(subj, tmp_path / "out.png", num_slices=2)
+    axes = saved["fig"].axes
+    first_col = [axes[r * 2] for r in range(3)]
+    labels = [ax.texts[-1].get_text()[0] for ax in first_col]
+    assert labels == ["Z", "X", "Y"]
+
+
 def test_missing_surface_returns_empty(tmp_path):
     subj = tmp_path / "sub-01"
     _fake_subject(subj)
