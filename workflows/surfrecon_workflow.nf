@@ -35,7 +35,9 @@ def configHelpers = evaluate(new File("${projectDir}/workflows/config_helpers.gr
 
 workflow SURF_RECON_WF {
     take:
-    anat_for_surf_recon    // [sub, ses, anat_file, bids_name]
+    // T1w sessions only: ANAT_WF drops T2w-primary sessions (T2w-only subjects) from every
+    // input, and logs them, before calling this workflow.
+    anat_for_surf_recon    // [sub, ses, anat_file, bids_name] (T1w)
     anat_skull_seg         // [sub, ses, seg_file]
     anat_skull_mask        // [sub, ses, mask_file]
     anat_arm6_atlas        // [sub, ses, arm6_atlas_file]

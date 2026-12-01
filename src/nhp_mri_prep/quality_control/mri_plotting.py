@@ -20,7 +20,7 @@ import re
 import numpy as np
 import matplotlib.pyplot as plt
 import nibabel as nib
-from typing import Optional, Tuple, List, Union, Set
+from typing import Optional, Tuple, List, Union
 from pathlib import Path
 from PIL import Image
 from ..utils.mri import get_opposite_orientation, get_image_orientation_from_affine
@@ -472,12 +472,6 @@ def create_grid_mri_image(
                 f"{underlay.shape[:3]}; the outline must be on the underlay's grid."
             )
 
-    # Create figure with dynamic size based on number of perspectives
-    num_rows = len(perspectives)
-    fig = plt.figure(
-        figsize=(num_cols * figsize_per_col[0], num_rows * figsize_per_col[1])
-    )
-
     # Calculate consistent value range for underlay if not provided
     if underlay_vmin is None or underlay_vmax is None:
         # Use percentile-based scaling to avoid outliers
@@ -498,6 +492,37 @@ def create_grid_mri_image(
         if name in all_orientations
     ]
     orientation_names = [name.capitalize() for name in perspectives]
+
+    # Rotation of each row's slice (so A/S is at the top) and its on-screen size in mm.
+    vox = np.asarray(voxel_sizes[:3] if voxel_sizes is not None else (1.0, 1.0, 1.0))
+    row_rotation, row_h_mm, row_w_mm = [], [], []
+    for orient_name, orient_info in selected_orientations:
+        a0, a1 = orient_info.get("shown_axes", (0, 1))
+        rotation = 0
+        if has_file_path and orientation_code is not None:
+            rotation = _get_rotation_for_perspective(
+                orient_name, orientation_code, (a0, a1)
+            )
+        h_mm, w_mm = underlay.shape[a0] * vox[a0], underlay.shape[a1] * vox[a1]
+        if rotation in (1, 3):
+            h_mm, w_mm = w_mm, h_mm
+        row_rotation.append(rotation)
+        row_h_mm.append(h_mm)
+        row_w_mm.append(w_mm)
+
+    num_rows = len(selected_orientations)
+    if num_rows > 1:
+        # One mm scale for every row: each row is as tall as its slice in mm and every
+        # column as wide as the widest slice (figsize_per_col[0] inches), so a millimetre
+        # is the same size on screen in every panel.
+        inch_per_mm = figsize_per_col[0] / max(row_w_mm)
+        fig = plt.figure(
+            figsize=(num_cols * figsize_per_col[0], sum(row_h_mm) * inch_per_mm)
+        )
+        grid = fig.add_gridspec(num_rows, num_cols, height_ratios=row_h_mm)
+    else:
+        fig = plt.figure(figsize=(num_cols * figsize_per_col[0], figsize_per_col[1]))
+        grid = fig.add_gridspec(max(num_rows, 1), num_cols)
 
     # Collect labels for legend (only from first slice)
     all_overlay_labels = []
@@ -536,13 +561,7 @@ def create_grid_mri_image(
         return slice_data
 
     for row, (orient_name, orient_info) in enumerate(selected_orientations):
-        # Calculate rotation needed to orient slice correctly
-        rotation = 0
-        if has_file_path and orientation_code is not None:
-            shown_axes = orient_info.get("shown_axes", (0, 1))
-            rotation = _get_rotation_for_perspective(
-                orient_name, orientation_code, shown_axes
-            )
+        rotation = row_rotation[row]
 
         # Calculate slice indices with margin
         max_dim = orient_info["max_dim"]
@@ -563,7 +582,7 @@ def create_grid_mri_image(
             aspect = 1.0 / aspect if aspect != 0 else 1.0
 
         for col, slice_idx in enumerate(slice_indices):
-            ax = plt.subplot(num_rows, num_cols, row * num_cols + col + 1)
+            ax = fig.add_subplot(grid[row, col])
 
             # Get the slices
             underlay_slice = orient_info["slice_func"](slice_idx)
@@ -1353,208 +1372,6 @@ def create_motion_plot(
         ax.grid(True, alpha=0.1)
 
     return fig
-
-
-# Surface rasterization functions for surface contour visualization
-def rasterize_line_3d_bresenham(
-    p0: np.ndarray, p1: np.ndarray, shape: Tuple[int, int, int]
-) -> List[Tuple[int, int, int]]:
-    """
-    Rasterize a 3D line using 3D Bresenham algorithm.
-    Ensures single-voxel thickness to avoid double contours.
-
-    Args:
-        p0: Start point as (x, y, z) array
-        p1: End point as (x, y, z) array
-        shape: Volume shape (x, y, z) for bounds checking
-
-    Returns:
-        List of voxel coordinates (x, y, z) along the line
-    """
-    p0 = np.array(p0, dtype=int)
-    p1 = np.array(p1, dtype=int)
-
-    # Handle degenerate case (same point)
-    if np.all(p0 == p1):
-        if 0 <= p0[0] < shape[0] and 0 <= p0[1] < shape[1] and 0 <= p0[2] < shape[2]:
-            return [tuple(p0)]
-        return []
-
-    points = []
-    dx = abs(p1[0] - p0[0])
-    dy = abs(p1[1] - p0[1])
-    dz = abs(p1[2] - p0[2])
-
-    xs = 1 if p1[0] > p0[0] else -1
-    ys = 1 if p1[1] > p0[1] else -1
-    zs = 1 if p1[2] > p0[2] else -1
-
-    # Determine which dimension has the largest change (driving axis)
-    if dx >= dy and dx >= dz:
-        # X is the driving axis
-        p1_err = 2 * dy - dx
-        p2_err = 2 * dz - dx
-        x, y, z = p0[0], p0[1], p0[2]
-        for _ in range(dx + 1):
-            if 0 <= x < shape[0] and 0 <= y < shape[1] and 0 <= z < shape[2]:
-                points.append((x, y, z))
-            if p1_err > 0:
-                y += ys
-                p1_err -= 2 * dx
-            if p2_err > 0:
-                z += zs
-                p2_err -= 2 * dx
-            p1_err += 2 * dy
-            p2_err += 2 * dz
-            x += xs
-            if x == p1[0]:
-                break
-    elif dy >= dx and dy >= dz:
-        # Y is the driving axis
-        p1_err = 2 * dx - dy
-        p2_err = 2 * dz - dy
-        x, y, z = p0[0], p0[1], p0[2]
-        for _ in range(dy + 1):
-            if 0 <= x < shape[0] and 0 <= y < shape[1] and 0 <= z < shape[2]:
-                points.append((x, y, z))
-            if p1_err > 0:
-                x += xs
-                p1_err -= 2 * dy
-            if p2_err > 0:
-                z += zs
-                p2_err -= 2 * dy
-            p1_err += 2 * dx
-            p2_err += 2 * dz
-            y += ys
-            if y == p1[1]:
-                break
-    else:
-        # Z is the driving axis
-        p1_err = 2 * dy - dz
-        p2_err = 2 * dx - dz
-        x, y, z = p0[0], p0[1], p0[2]
-        for _ in range(dz + 1):
-            if 0 <= x < shape[0] and 0 <= y < shape[1] and 0 <= z < shape[2]:
-                points.append((x, y, z))
-            if p1_err > 0:
-                y += ys
-                p1_err -= 2 * dz
-            if p2_err > 0:
-                x += xs
-                p2_err -= 2 * dz
-            p1_err += 2 * dy
-            p2_err += 2 * dx
-            z += zs
-            if z == p1[2]:
-                break
-
-    return points
-
-
-def _compute_vertex_neighbors(faces: np.ndarray, n_vertices: int) -> List[Set[int]]:
-    """
-    Compute 1-ring neighbors for each vertex from face connectivity.
-
-    Args:
-        faces: Face array of shape (n_faces, 3) with vertex indices
-        n_vertices: Total number of vertices
-
-    Returns:
-        List of sets, where each set contains neighbor vertex indices
-    """
-    neighbors = [set() for _ in range(n_vertices)]
-
-    for face in faces:
-        v0_idx, v1_idx, v2_idx = face
-        # Validate indices before accessing
-        if (
-            0 <= v0_idx < n_vertices
-            and 0 <= v1_idx < n_vertices
-            and 0 <= v2_idx < n_vertices
-        ):
-            # Add bidirectional edges (each face contributes 3 edges)
-            neighbors[v0_idx].update([v1_idx, v2_idx])
-            neighbors[v1_idx].update([v0_idx, v2_idx])
-            neighbors[v2_idx].update([v0_idx, v1_idx])
-
-    return neighbors
-
-
-def create_surface_mask_from_mesh(
-    surface_vertices: np.ndarray, surface_faces: np.ndarray, volume_img: nib.Nifti1Image
-) -> np.ndarray:
-    """
-    Create a boundary mask from surface mesh using rasterization approach.
-    Computes neighbors from faces and rasterizes edges only between neighbor pairs.
-    Uses 3D Bresenham algorithm for single-voxel-thick lines.
-
-    Args:
-        surface_vertices: Vertex coordinates in RAS space, shape (n_vertices, 3)
-        surface_faces: Face connectivity, shape (n_faces, 3)
-        volume_img: Nibabel image object for transformation and shape reference
-
-    Returns:
-        Binary mask array of shape matching volume_img.shape[:3]
-    """
-    volume_shape = volume_img.shape[:3]
-
-    # Get TkReg RAS to voxel transformation
-    try:
-        vox2ras_tkr = volume_img.header.get_vox2ras_tkr()
-    except AttributeError:
-        vox2ras_tkr = volume_img.affine
-
-    # Transform vertices from TkReg RAS to voxel space
-    inv_affine = np.linalg.inv(vox2ras_tkr)
-    vertices_ras = np.column_stack([surface_vertices, np.ones(len(surface_vertices))])
-    vertices_vox = (inv_affine @ vertices_ras.T).T[:, :3]
-
-    # Create output mask
-    surface_mask = np.zeros(volume_shape, dtype=np.uint8)
-
-    # Compute neighbors from faces (1-ring neighbors)
-    n_vertices = len(vertices_vox)
-    neighbors = _compute_vertex_neighbors(surface_faces, n_vertices)
-
-    # Rasterize edges only between neighbor pairs (avoid duplicate edges)
-    drawn_edges: set = set()
-    for v_idx in range(n_vertices):
-        for neighbor_idx in neighbors[v_idx]:
-            # Use canonical edge representation (smaller index first)
-            edge_key = (min(v_idx, neighbor_idx), max(v_idx, neighbor_idx))
-            if edge_key not in drawn_edges:
-                drawn_edges.add(edge_key)
-                v0 = np.round(vertices_vox[v_idx]).astype(int)
-                v1 = np.round(vertices_vox[neighbor_idx]).astype(int)
-                line_points = rasterize_line_3d_bresenham(v0, v1, volume_shape)
-                # Set mask voxels using tuple unpacking
-                for x, y, z in line_points:
-                    surface_mask[x, y, z] = 1
-
-    return surface_mask
-
-
-def create_surface_mask_for_multiple_surfaces(
-    surface_pairs: List[Tuple[np.ndarray, np.ndarray]], volume_img: nib.Nifti1Image
-) -> np.ndarray:
-    """
-    Create a combined mask from multiple surface meshes.
-
-    Args:
-        surface_pairs: List of (vertices, faces) tuples
-        volume_img: Nibabel image object for transformation reference
-
-    Returns:
-        Combined binary mask
-    """
-    volume_shape = volume_img.shape[:3]
-    combined_mask = np.zeros(volume_shape, dtype=np.uint8)
-
-    for verts, faces in surface_pairs:
-        mask = create_surface_mask_from_mesh(verts, faces, volume_img)
-        combined_mask = np.maximum(combined_mask, mask)
-
-    return combined_mask
 
 
 # Surface atlas plot helper functions

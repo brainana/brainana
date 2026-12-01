@@ -19,6 +19,8 @@ import pytest
 
 from nhp_mri_prep.config.config_io import load_yaml_config
 from nhp_mri_prep.config.config_validation import (
+    VALID_PRIMARY_MODALITIES,
+    VALID_SEG_MODELS,
     VALID_SYNTHESIS_LEVELS,
     validate_config,
     validate_confounds_config,
@@ -129,6 +131,27 @@ def test_generator_offers_every_synthesis_level(synthesis_level):
     )
 
 
+@pytest.mark.parametrize(
+    "select_id,values",
+    [
+        ("anat_primary_modality", VALID_PRIMARY_MODALITIES),
+        ("anat_skullstripping_segmentation_fastSurferCNN_model", VALID_SEG_MODELS),
+    ],
+)
+def test_generator_offers_every_enum_value(select_id, values):
+    """Same guard as the synthesis_level one, for the other anat enums."""
+    html = GENERATOR.read_text()
+    start = html.index(f'<select id="{select_id}"')
+    select = html[start : html.index("</select>", start)]
+    for value in values:
+        assert f'<option value="{value}"' in select, (select_id, value)
+        validate_config(
+            {"anat": {"primary_modality": value}}
+            if select_id == "anat_primary_modality"
+            else {"anat": {"skullstripping_segmentation": {"fastSurferCNN": {"model": value}}}}
+        )
+
+
 def test_longitudinal_requires_surface_reconstruction():
     """The longitudinal stream lives inside surf recon.
 
@@ -194,6 +217,8 @@ def test_longitudinal_subsection_accepts_an_empty_key():
         {"registration": {"func2anat_xfm_type": "spline"}},
         {"registration": {"func2template_xfm_type": ""}},
         {"registration": {"keep_func_resolution": "yes"}},
+        {"anat": {"primary_modality": "T2w"}},
+        {"anat": {"skullstripping_segmentation": {"fastSurferCNN": {"model": "t2w"}}}},
     ],
 )
 def test_validators_reject_bad_values(bad_config):

@@ -27,22 +27,22 @@ def _touch(p: Path) -> Path:
 
 
 def _anat(
-    root: Path, sub: str, ses: str = "", xfm: bool = True, seg: bool = True
+    root: Path, sub: str, ses: str = "", xfm: bool = True, seg: bool = True, mod: str = "T1w"
 ) -> None:
     d = root / f"sub-{sub}" / (f"ses-{ses}" if ses else "") / "anat"
     prefix = f"sub-{sub}" + (f"_ses-{ses}" if ses else "")
-    _touch(d / f"{prefix}_space-T1w_desc-preproc_T1w_brain.nii.gz")
-    _touch(d / f"{prefix}_space-T1w_desc-preproc_T1w.nii.gz")
+    _touch(d / f"{prefix}_space-{mod}_desc-preproc_{mod}_brain.nii.gz")
+    _touch(d / f"{prefix}_space-{mod}_desc-preproc_{mod}.nii.gz")
     if xfm:
         for name in (
-            f"{prefix}_from-T1w_to-NMT2Sym_mode-image_xfm",
-            f"{prefix}_from-NMT2Sym_to-T1w_mode-image_xfm",
+            f"{prefix}_from-{mod}_to-NMT2Sym_mode-image_xfm",
+            f"{prefix}_from-NMT2Sym_to-{mod}_mode-image_xfm",
         ):
             _touch(d / f"{name}.json")  # sidecar sorts first; must not be picked
             _touch(d / f"{name}.nii.gz")
     if seg:
-        _touch(d / f"{prefix}_space-T1w_desc-brain_atlasARM2.nii.gz")
-        _touch(d / f"{prefix}_space-T1w_desc-brain_atlasARM2.tsv")
+        _touch(d / f"{prefix}_space-{mod}_desc-brain_atlasARM2.nii.gz")
+        _touch(d / f"{prefix}_space-{mod}_desc-brain_atlasARM2.tsv")
 
 
 @pytest.fixture
@@ -142,3 +142,23 @@ def test_flag_is_declared_and_main_skips_anat_wf():
     branch = main[main.index("if (params.anat_from) {") : main.index("ANAT_WF()")]
     assert "collect_reused_anat.py" in branch and "FUNC_WF(" in branch
     assert "} else {" in branch  # ANAT_WF only runs on the other branch
+
+
+def test_t2w_only_subject_reuses_its_t2w(out_tree):
+    """A T2w-only subject's reference is its space-T2w T2w; a secondary T2w (in
+    space-T1w, next to the T1w) is never a reference."""
+    _anat(out_tree, "04", "c", mod="T2w")
+    _touch(out_tree / "sub-01" / "ses-a" / "anat" / "sub-01_ses-a_space-T1w_desc-preproc_T2w_brain.nii.gz")
+    rows = {(r["sub"], r["ses"]): r for r in collect_anat_outputs(out_tree, SPACE)["anat"]}
+    assert set(rows) == {("01", "a"), ("02", ""), ("03", "b"), ("04", "c")}
+    assert rows[("01", "a")]["bids_name"] == "sub-01_ses-a_T1w.nii.gz"
+    r = rows[("04", "c")]
+    assert r["bids_name"] == "sub-04_ses-c_T2w.nii.gz"
+    assert r["brain"].endswith("sub-04_ses-c_space-T2w_desc-preproc_T2w_brain.nii.gz")
+    assert r["xfm_fwd"].endswith("sub-04_ses-c_from-T2w_to-NMT2Sym_mode-image_xfm.nii.gz")
+    assert r["xfm_inv"].endswith("sub-04_ses-c_from-NMT2Sym_to-T2w_mode-image_xfm.nii.gz")
+    assert r["seg"].endswith("sub-04_ses-c_space-T2w_desc-brain_atlasARM2.nii.gz")
+    # The registration reference is the template of the row's contrast.
+    assert "T2w" in Path(r["template"]).name
+    assert "T1w" in Path(rows[("01", "a")]["template"]).name
+    assert rows[("01", "a")]["template"] == collect_anat_outputs(out_tree, SPACE)["template"]

@@ -8,6 +8,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [4.0.0] - 2026-11-30
+
+### Upgrading from 3.3.0
+
+New segmentation models change every brain mask, segmentation and atlas map; re-run rather than mixing 3.x and 4.0.0 output in one analysis.
+
+- **Subjects with only a T2w are now processed** instead of stopping after discovery. Set `anat.primary_modality: t1w` to keep the previous behavior.
+- **Connectome Workbench is no longer needed.**
+
+### Added
+
+- **112RM-SL template** (`--output_space 112RMSL:res-05`): the McLaren et al. (2009) average of 112 rhesus monkeys, in Saleem & Logothetis stereotaxic space. It is a different image from D99. All zoo atlases are available in this space; there are no template surfaces yet.
+- **UWPaxinos atlas**: the Wisconsin rhesus parcellation (286 Paxinos regions plus cerebellum, VTA, dorsal raphe and substantia nigra), in every template space. Volume only, not on the template surfaces.
+- **Second segmentation pass for a partly missed region**: it now also runs when a cortical region is much smaller than in the template atlas, as when part of a lobe is dark under a surface coil. Set `anat.skullstripping_segmentation.fastSurferCNN.pre_inference_n4.min_label_ratio` (default 0.65; `null` turns this off). The mask sidecar's `LabelVolumeCheck` shows the smallest region.
+- **Subjects with only a T2w are processed**: their T2w runs the anatomical pipeline (skull stripping, segmentation, template registration, atlases) with new T2w segmentation models, and serves as the functional reference. Surface reconstruction is skipped. Needs `--output_space` NMT2Sym or MEBRAINS; set `anat.primary_modality: t1w` for the previous behavior.
+- **T2w templates**: MEBRAINS (`res-04`, `res-05`, the original MEBRAINS T2) and NMT2Sym (`res-025`, `res-05`, `res-1`; a synthetic average of PRIME-DE T2w scans, not part of NMT v2). Each has a JSON sidecar stating its source.
+- **`SegmentationModel`** in the brain mask sidecar names the segmentation model used (e.g. `T2w_seg-ARM2`).
+- **MEBRAINS CT in NMT2Sym space** (`template_zoo/template/NMT2Sym/tpl-NMT2Sym_res-05_desc-MEBRAINS_CT.nii.gz`): a skull reference image. Its field of view is larger than the T1w template's; the pipeline does not use it.
+- **`anat.skullstripping_segmentation.fastSurferCNN.model`** (`auto`, `T1w`, `T2w`) picks the segmentation model per contrast: `T2w` applies only to T2w images and `T1w` only to T1w images, so a named model never segments the other contrast in a mixed dataset. `auto` follows each image's contrast.
+
+### Changed
+
+- **Surface reconstruction QC figure** (`desc-surfReconTissueSeg`): white (blue) and pial (red) outlines are now drawn on slices spread across each brain and cropped to it, so no panel is empty. Rows are axial, sagittal, coronal, as in the other QC figures.
+- **Volume QC figures with several rows** (e.g. brain mask, registration, surface reconstruction) draw every row at the same scale, so a slice's size on screen reflects its size in the brain. Before, a row whose slice was taller than wide (usually axial) was drawn smaller. Connectome Workbench is no longer needed.
+- **New T1w segmentation models**, trained on refreshed, checked labels from more sites and ages (including newborn macaques). On held-out scans the parcellation is more accurate (mean Dice 0.80 → 0.84) and the brain mask slightly so. Segmentations differ from earlier releases; do not mix them in one analysis.
+- **Smaller model files**: the shipped segmentation models hold only the network weights (7.6 MB instead of 22.6 MB each). They can still be fine-tuned.
+- **Model training** (`fastsurfer_nn`):
+  - A new run refuses an output directory that already has checkpoints; pass `--resume` or use a new directory.
+  - Resuming continues the sampling and augmentation sequence where it stopped.
+  - Step 2 (HDF5) now always removes subjects whose labels changed or that left the split.
+  - `TRAIN.PRETRAINED_MODEL` must be a bare file name in `pretrained_model/` or an existing path.
+  - Metrics are written only to `monitor/` (no `training_metrics.csv` or TensorBoard logs).
+  - The unused config keys `RESUME_EXPR_NUM`, `NUM_STEPS` and `EARLY_STOPPING_MODE` were removed.
+
+### Fixed
+
+- **`--output_space` on the command line** is now checked against T2w-only subjects at discovery. Before, a space without a T2w template, or a custom template file, was only caught partway through the run, or the T2w was registered to a T1w template.
+- **Methods text in the QC report** for T2w-only subjects no longer describes T1w preprocessing and surface reconstruction.
+- **Template-space brain mask sidecar** of a T2w-only subject now names the T2w template.
+
+- **D99 reference in the template zoo docs** pointed to the McLaren et al. (2009) paper; it now cites Saleem et al. (2021), the D99 v2.0 that Brainana bundles.
+
+
 ## [3.3.0] - 2026-10-26
 
 ### Added

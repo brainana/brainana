@@ -13,7 +13,6 @@
 # limitations under the License.
 
 import argparse
-import json
 import sys
 
 # IMPORTS
@@ -21,6 +20,7 @@ from os.path import join
 
 from fastsurfer_nn.training.trainer import Trainer
 from fastsurfer_nn.utils import misc
+from fastsurfer_nn.utils.checkpoint import check_fresh_output_dir
 from fastsurfer_nn.utils.constants import REPO_ROOT
 from fastsurfer_nn.utils.load_config import get_config
 
@@ -73,6 +73,19 @@ def make_parser() -> argparse.ArgumentParser:
     )
 
     parser.add_argument(
+        "--profile", type=int, default=0, metavar="N",
+        help="time N training iterations (data wait vs GPU step), write "
+             "monitor/profile.json and exit; writes no checkpoints, config or monitor status",
+    )
+    parser.add_argument(
+        "--resume", action="store_true",
+        help="continue from the newest checkpoint in OUTPUT_DIR/checkpoints",
+    )
+    parser.add_argument(
+        "--output_dir", default=None,
+        help="override OUTPUT_DIR (training output folder) from the YAML",
+    )
+    parser.add_argument(
         "opts",
         help="See fastsurfer_nn/config/defaults.py for all options",
         default=None,
@@ -98,14 +111,16 @@ def main(args):
     if args.plane_weight_sagittal is not None:
         cfg.MULTIVIEW.PLANE_WEIGHTS.SAGITTAL = args.plane_weight_sagittal
 
-    # Use flat directory structure without EXPR_NUM subdirectories
-    cfg.SUMMARY_PATH = misc.check_path(join(cfg.LOG_DIR, "training_summary"))
-    cfg.CONFIG_LOG_PATH = misc.check_path(join(cfg.LOG_DIR, "config"))
+    if args.resume:
+        cfg.TRAIN.RESUME = True
+    if not args.profile:  # a profile run leaves the folder of a real run untouched
+        # refuse a fresh run on top of an old one BEFORE its config.yaml is overwritten
+        check_fresh_output_dir(cfg.LOG_DIR, resume=bool(cfg.TRAIN.RESUME))
+        cfg.CONFIG_LOG_PATH = misc.check_path(join(cfg.LOG_DIR, "config"))
+        with open(join(cfg.CONFIG_LOG_PATH, "config.yaml"), "w") as fh:
+            fh.write(cfg.dump())  # real YAML (was JSON written to a .yaml file)
 
-    with open(join(cfg.CONFIG_LOG_PATH, "config.yaml"), "w") as json_file:
-        json.dump(cfg, json_file, indent=2)
-
-    trainer = Trainer(cfg=cfg)
+    trainer = Trainer(cfg=cfg, profile_iters=args.profile)
     trainer.run()
 
 

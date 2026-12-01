@@ -145,6 +145,11 @@ fine-tuned on macaque anatomical MRI with CHARM and SARM level 2 atlases
 (ARM2 parcellation). The network produces an atlas-labeled segmentation,
 from which a brain mask and optional hemisphere masks are derived.
 
+Model
+   Each image is segmented with the model of its contrast (T1w or T2w).
+   ``fastSurferCNN.model`` (default ``"auto"``) names a model instead: ``T1w``
+   applies to T1w images only, ``T2w`` to T2w images only. Images of the other contrast keep their own model.
+
 Intensity scaling
    Intensities are rescaled to 0–255 before segmentation, capped relative
    to brain intensity so that very bright tissue outside the brain (e.g.
@@ -154,7 +159,8 @@ Second pass when brain is missed
    Strong intensity non-uniformity (a surface coil or a strong bias field)
    can make the network leave out dark brain. After the first pass, the
    NMT2Sym template is registered to the subject; if it shows brain outside
-   the mask, the image is N4-corrected and segmented again, and the second
+   the mask, or a cortical region is much smaller than in the template atlas
+   (part of a lobe left out), the image is N4-corrected and segmented again, and the second
    result is kept only if it agrees with the template at least as well. If
    any of these checks fails, the first pass is kept. Settings:
    ``fastSurferCNN.pre_inference_n4`` and ``fastSurferCNN.template_prior``.
@@ -213,6 +219,24 @@ T2w to T1w coregistration
 
 When T2w data are present, Brainana can coregister T2w to the
 preprocessed T1w with an ANTs rigid registration.
+
+
+Subjects with only a T2w
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+A subject with a T2w but no T1w (after subject and session filters) is processed from
+its T2w (``anat.primary_modality: auto``, the default). The T2w runs the anatomical
+steps above with T2w skull stripping and segmentation models and is registered to the
+template's T2w image. Outputs are in T2w space (``space-T2w``), and functional runs use
+the T2w as their anatomical reference. Surface reconstruction needs a T1w and is skipped.
+
+Only NMT2Sym and MEBRAINS have a T2w template, so ``template.output_space`` must be one
+of them (see :doc:`template_atlas_zoo`). With another template or a custom file,
+discovery stops and names these subjects: filter them out, or set
+``anat.primary_modality: t1w`` to skip their anatomical processing.
+
+The T2w segmentation models are less accurate than the T1w models (mean Dice on
+held-out scans 0.77 vs 0.84). When a subject has both, the T1w is always the reference.
 
 
 Surface reconstruction

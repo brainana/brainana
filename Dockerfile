@@ -204,6 +204,9 @@ RUN apt-get update && \
       libfontconfig1 \
       libfreetype6 \
       libgl1 \
+      # Mesa DRI drivers (swrast/llvmpipe): VTK/surfplot render under Xvfb; xvfb only \
+      # Recommends it, and --no-install-recommends would otherwise drop it. \
+      libgl1-mesa-dri \
       libglw1-mesa \
       libglu1-mesa \
       libgomp1 \
@@ -236,8 +239,7 @@ RUN apt-get update && \
       libxt6 \
       libxxf86vm1 \
       zlib1g \
-      # Connectome Workbench for QC surface snapshots (wb_command) and xvfb for headless rendering \
-      connectome-workbench \
+      # xvfb: headless X server for the VTK (surfplot) QC renders; started in entrypoint.sh \
       xauth \
       xvfb && \
     sed -i -e 's/# en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen && \
@@ -367,7 +369,6 @@ if [ "$PS1" ]; then\n\
     echo "  - Java:       $(java -version 2>&1 | head -n 1)"\n\
     echo "  - uv:         $(uv --version)"\n\
     echo "  - Nextflow:   $(nextflow -version 2>/dev/null | head -n 1 || echo "Installed")"\n\
-    echo "  - Workbench:  $(wb_command -version 2>/dev/null | head -n 1 || echo "Installed")"\n\
     echo "--------------------------------------------------------------------------------"\n\
     echo "Usage Examples:"\n\
     echo "  ./run_brainana.sh run main.nf --bids_dir /data --output_dir /output"\n\

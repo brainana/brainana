@@ -93,7 +93,8 @@ workflow FUNC_WF {
     def registration_enabled = paramResolver.getYamlBool("registration.enabled", true)
     
     // Helper functions
-    def isT1wFile = channelHelpers.isT1wFile
+    // Anatomical reference: the T1w, or the T2w of a T2w-only subject
+    def isPrimaryAnatFile = channelHelpers.isPrimaryAnatFile
     def passThroughFunc = channelHelpers.passThroughFunc
     def findUnmatched = channelHelpers.findUnmatchedFunc
     
@@ -271,7 +272,7 @@ workflow FUNC_WF {
     def func_anat_selection = channelHelpers.performFuncAnatomicalSelection(
         func_after_coreg,
         anat_after_bias_brain,
-        isT1wFile,
+        isPrimaryAnatFile,
         findUnmatched,
         dummy_anat
     )
@@ -728,22 +729,25 @@ workflow FUNC_WF {
         // ============================================
         // bold may be List or single Path (sequential reg stages multiple *space-*desc-*.nii.gz in work dir).
         // Pick one BOLD + space_label here; mask matched by space token in join below (no Python staging resolve).
+        // Anatomical space: space-T1w, or space-T2w for a T2w-only subject
+        def isAnatSpace = { f -> "${f}".contains('space-T1w_') || "${f}".contains('space-T2w_') }
         def tsnr_base = func_apply_reg
             .map { sub, ses, run_id, bold, boldref, bids_name ->
                 def files = (bold instanceof List) ? bold : [bold]
-                def t1w = files.find { f ->
-                    "${f}".contains('space-T1w') && "${f}".contains('desc-preproc') && "${f}".endsWith('_bold.nii.gz')
+                def anat = files.find { f ->
+                    isAnatSpace(f) && "${f}".contains('desc-preproc') && "${f}".endsWith('_bold.nii.gz')
                 }
                 def tmpl = files.find { f ->
-                    "${f}".contains('space-') && !"${f}".contains('space-T1w') && "${f}".contains('desc-preproc') && "${f}".endsWith('_bold.nii.gz')
+                    "${f}".contains('space-') && !isAnatSpace(f) && "${f}".contains('desc-preproc') && "${f}".endsWith('_bold.nii.gz')
                 }
                 def other = files.find { f ->
                     !"${f}".contains('space-') && "${f}".contains('desc-preproc') && "${f}".endsWith('_bold.nii.gz')
                 }
-                def bold_sel = t1w ?: tmpl ?: other ?: files.last()
+                def bold_sel = anat ?: tmpl ?: other ?: files.last()
                 def m = ("${bold_sel}" =~ /space-([^_]+)/)
                 def space_token = m.find() ? m.group(1) : null
-                def space_label = (space_token == 'T1w') ? 'T1w' : (space_token ? 'template' : 'other')
+                // 'anat' = the anatomical space (space-T1w, or space-T2w for a T2w-only subject)
+                def space_label = (space_token in ['T1w', 'T2w']) ? 'anat' : (space_token ? 'template' : 'other')
                 [sub, ses, run_id, bold_sel, bids_name, space_label, space_token]
             }
 
@@ -783,15 +787,15 @@ workflow FUNC_WF {
                 tsnr_files = order.collect { tsnr_files[it] }
                 bids_names = order.collect { bids_names[it] }
                 spaces = order.collect { spaces[it] }
-                def session_space = spaces.every { it == 'T1w' } ? 'T1w' : spaces[0]
+                def session_space = spaces.every { it == 'anat' } ? 'anat' : spaces[0]
                 [sub, ses, run_ids[0], groovy.json.JsonOutput.toJson(tsnr_files*.toString()), bids_names[0], session_space]
             }
 
         FUNC_TSNR_SESSION_AVERAGE(tsnr_grouped, config_file)
 
         def surf_recon_enabled = paramResolver.getYamlBool("anat.surface_reconstruction.enabled")
-        def tsnr_t1w_ch = FUNC_TSNR_SESSION_AVERAGE.out.output.filter { sub, ses, avg, bids, space -> space == 'T1w' }
-        def tsnr_other_ch = FUNC_TSNR_SESSION_AVERAGE.out.output.filter { sub, ses, avg, bids, space -> space != 'T1w' }
+        def tsnr_t1w_ch = FUNC_TSNR_SESSION_AVERAGE.out.output.filter { sub, ses, avg, bids, space -> space == 'anat' }
+        def tsnr_other_ch = FUNC_TSNR_SESSION_AVERAGE.out.output.filter { sub, ses, avg, bids, space -> space != 'anat' }
 
         def tsnr_qc_input
         // Separate LH/RH dummy paths so Nextflow does not collide staging two path() inputs with the same basename.
@@ -913,7 +917,7 @@ workflow FUNC_WF {
 
             // Reuse the TSNR bold+mask channel [sub,ses,run, bold, bids, mask, space], inner-join the
             // per-run motion params (rmsd is derived in Python so no separate rel-RMS channel), then
-            // attach the session's seg+lut — gated to T1w-space runs since the seg is T1w-space.
+            // attach the session's seg+lut — gated to anatomical-space runs (space_label 'anat') since the seg is in that space.
             def confounds_input = tsnr_run_input
                 .join(motion_for_runs, by: [0, 1, 2])
                 .map { sub, ses, run_id, bold_sel, bids_name, mask_sel, space_label, motion_tsv ->
@@ -921,8 +925,8 @@ workflow FUNC_WF {
                 }
                 .combine(func_seg_lut, by: [0, 1])
                 .map { sub, ses, run_id, bold_sel, mask_sel, motion_tsv, bids_name, space_label, seg, lut ->
-                    def use_seg = (space_label == 'T1w') ? seg : dummy_seg
-                    def use_lut = (space_label == 'T1w') ? lut : dummy_lut
+                    def use_seg = (space_label == 'anat') ? seg : dummy_seg
+                    def use_lut = (space_label == 'anat') ? lut : dummy_lut
                     [sub, ses, run_id, bold_sel, mask_sel, motion_tsv, bids_name, use_seg, use_lut]
                 }
 

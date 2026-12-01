@@ -137,7 +137,7 @@ Brainana ships a **single runtime image** (Debian Bookworm–based) built by a *
 | **`python-builder`** | Installs **`uv`**, copies `pyproject.toml` / `uv.lock` / project tree, creates **`/opt/venv`**, and runs **`uv sync`** (or editable pip fallback). Strips caches/tests from the venv to shrink the image. |
 | **`fireants-fused-ops-builder`** | Adds **CUDA toolkit** and builds **FireANTs `fused_ops`** into the same venv with a fixed **`TORCH_CUDA_ARCH_LIST`** so PyTorch extensions compile without a GPU at build time; fused ops load with `--gpus all` at runtime. |
 | **`freesurfer-download`** | Fetches FreeSurfer tarball and extracts with an **exclude list** (`docker/files/freesurfer7.4.1-exclude.txt`) for a slimmer install (e.g. no bundled subject data for NHP-focused use). |
-| **Final runtime image** | Installs OS packages (OpenGL/X11 stack for AFNI/FSL/FS, **Connectome Workbench**, **Xvfb**, **Java 17**, **graphviz** for Nextflow DAG SVG, **procps** for metrics, **gosu**, locales, etc.). Copies **ANTs**, **FSL** (with pruning of unused dirs), **AFNI** tarball, **FreeSurfer** from prior stages, and the **Python venv** from builders. |
+| **Final runtime image** | Installs OS packages (OpenGL/X11 stack for AFNI/FSL/FS, **Xvfb**, **Java 17**, **graphviz** for Nextflow DAG SVG, **procps** for metrics, **gosu**, locales, etc.). Copies **ANTs**, **FSL** (with pruning of unused dirs), **AFNI** tarball, **FreeSurfer** from prior stages, and the **Python venv** from builders. |
 
 **Runtime layout and environment**
 

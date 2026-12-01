@@ -40,6 +40,52 @@ from fastsurfer_nn.utils.constants import (
 logger = logging.getLogger(__name__)
 
 
+
+# Segmentation models by image contrast: {key}_seg-{atlas}_{plane}.pkl in PRETRAINED_MODEL_DIR.
+# A missing checkpoint is an error (never a silent fallback to another contrast's model).
+SEG_MODELS = {
+    "T1w": "T1w_seg-ARM2_planexxx.pkl",
+    "T2w": "T2w_seg-ARM2_planexxx.pkl",
+}
+# Image contrast each model is for: an explicit model only applies to images of its contrast.
+_SEG_MODEL_CONTRAST = {"T1w": "T1w", "T2w": "T2w"}
+
+
+def resolve_seg_model(
+    contrast: str, model: Optional[str] = None, logger: Optional[logging.Logger] = None
+) -> str:
+    """The ``SEG_MODELS`` key to segment an image of ``contrast`` with.
+
+    ``model`` None or "auto" -> the image's contrast. An explicit model applies only to
+    images of its contrast (T1w -> T1w images; T2w -> T2w images); for an
+    image of another contrast the image's own model is used and that is logged at info
+    level, so one setting can steer, e.g., only the T2w images of a mixed dataset.
+
+    Raises:
+        ValueError: ``model`` or the resolved key is not a known model.
+    """
+    log = logger or globals()["logger"]
+    if not model or model == "auto":
+        key = contrast
+    elif model not in SEG_MODELS:
+        raise ValueError(
+            f"No segmentation model for '{model}'. Known: {', '.join(SEG_MODELS)}"
+        )
+    elif _SEG_MODEL_CONTRAST[model] == contrast:
+        key = model
+    else:
+        key = contrast
+        log.info(
+            f"Model: fastSurferCNN.model {model} is for {_SEG_MODEL_CONTRAST[model]} "
+            f"images; this image is {contrast}, using the {contrast} model"
+        )
+    if key not in SEG_MODELS:
+        raise ValueError(
+            f"No segmentation model for '{key}'. Known: {', '.join(SEG_MODELS)}"
+        )
+    return key
+
+
 def _resolve_template_path(filename: str) -> Path:
     """Resolve a template filename under template_zoo/template/ (first match)."""
     matches = list(TEMPLATE_ZOO_TEMPLATES.glob(f"**/{filename}"))
@@ -268,9 +314,14 @@ def run_segmentation(
     registration_threads: Optional[int] = None,
     enable_fireants: bool = True,
     logger: Optional[logging.Logger] = None,
+    contrast: str = "T1w",
+    model: Optional[str] = None,
 ) -> Dict[str, str]:
     """
     Perform multi-class atlas segmentation using fastsurfer_nn.
+
+    The model is chosen by image contrast: ``SEG_MODELS[resolve_seg_model(contrast, model)]``
+    -- the image's contrast (T1w, T2w), or ``model`` when it is for that contrast.
 
     This function performs segmentation and generates brain mask, segmentation, and hemisphere mask.
 
@@ -379,12 +430,9 @@ def run_segmentation(
     pretrained_dir = PRETRAINED_MODEL_DIR
 
     # Get checkpoint template for this modality
-    # Hardcoded checkpoint mapping: {modality}_seg-{atlas}_planexxx.pkl
-    # Replace 'planexxx' with actual plane name (axial, coronal, sagittal) or 'mixed'
-    checkpoint_map = {
-        "anat": "T1w_seg-ARM2_planexxx.pkl",
-    }
-    ckpt_template = checkpoint_map[modal]
+    model_key = resolve_seg_model(contrast, model, logger)
+    ckpt_template = SEG_MODELS[model_key]
+    logger.info(f"Model: {model_key} ({ckpt_template.replace('planexxx', '<plane>')})")
 
     if use_mixed_model:
         # Mixed-plane model: look for single mixed checkpoint
@@ -423,8 +471,8 @@ def run_segmentation(
             plane for plane, ckpt in checkpoints.items() if ckpt is not None
         ]
         if not found_planes:
-            raise ValueError(
-                f"No checkpoints found for {modal} modality. "
+            raise FileNotFoundError(
+                f"No checkpoints found for the {model_key} segmentation model. "
                 f"Expected files like: {ckpt_template.replace('planexxx', '{plane}')} "
                 f"in {pretrained_dir}"
             )

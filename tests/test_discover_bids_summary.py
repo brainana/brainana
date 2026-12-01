@@ -188,3 +188,27 @@ def test_print_summary_functional_tasks():
     assert "Processing jobs: 2" in out
     assert "BOLD: 2 BIDS files" in out
     assert "Tasks: rest" in out
+
+
+def test_print_summary_counts_t2w_primary_subjects():
+    """A T2w-only subject's T2w is the primary anatomical; the summary says so."""
+
+    def t2w(sub, role, ses):
+        return {"subject_id": sub, "session_id": ses, "suffix": "T2w",
+                "needs_synthesis": False, "file_path": f"{sub}_{ses}_T2w.nii.gz",
+                "anat_role": role}
+
+    anat_jobs = [
+        t2w("07", "primary", "a"),
+        t2w("07", "primary", "b"),
+        t2w("08", "primary", "a"),
+        t2w("09", "secondary", "a"),
+    ]
+    out = _capture_summary(anat_jobs, [])
+    assert "T2w as primary anatomical (no T1w): 2 subjects (07, 08)" in out
+
+
+def test_print_summary_without_t2w_primary_omits_the_line():
+    anat_jobs = [{"subject_id": "01", "suffix": "T2w", "needs_synthesis": False,
+                  "file_path": "t2.nii.gz", "anat_role": "secondary"}]
+    assert "primary anatomical" not in _capture_summary(anat_jobs, [])

@@ -374,3 +374,48 @@ def test_workflow_bodies_fit_in_a_java_string_constant(path):
             f"{path.name}: `{match.group(0)}` body is {units} chars; Nextflow refuses "
             f"over {_WORKFLOW_BODY_LIMIT}. Move logic into a sub-workflow or helper."
         )
+
+
+# -------------------------------------------------------------------------------------------------
+# ANAT_PUBLISH_PHASE1: the native space follows the anatomical's role
+# -------------------------------------------------------------------------------------------------
+
+
+def _publish_phase1_namer(native_space):
+    text = MODULES.read_text()
+    start = text.index("process ANAT_PUBLISH_PHASE1 {")
+    block = text[start : text.find("\nprocess ", start + 1)]
+    body = _INTERPOLATION.sub("PLACEHOLDER", re.search(r"<<EOF\n(.*?)\nEOF", block, re.S).group(1))
+    tree = ast.parse(body)
+    keep = [
+        n for n in tree.body
+        if isinstance(n, ast.FunctionDef) and n.name in ("replace_desc_with_preproc", "validate_preproc_modality")
+        or isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "_VALID_PREPROC_SUFFIXES" for t in n.targets)
+    ]
+    ns = {"re": re, "Path": Path, "native_space": native_space}
+    exec(compile(ast.Module(body=keep, type_ignores=[]), "ANAT_PUBLISH_PHASE1", "exec"), ns)
+    return ns
+
+
+@pytest.mark.parametrize(
+    "native_space,src,expected",
+    [
+        ("T1w", "sub-01_ses-a_desc-biascorrect_T1w.nii.gz", "sub-01_ses-a_space-T1w_desc-preproc_T1w.nii.gz"),
+        # a secondary T2w is published on the T1w grid
+        ("T1w", "sub-01_ses-a_desc-biascorrect_T2w_brain.nii.gz", "sub-01_ses-a_space-T1w_desc-preproc_T2w_brain.nii.gz"),
+        # a T2w-only subject's T2w is published in its own space
+        ("T2w", "sub-01_ses-a_space-scanner_desc-biascorrect_T2w.nii.gz", "sub-01_ses-a_space-T2w_desc-preproc_T2w.nii.gz"),
+        ("T2w", "sub-01_ses-a_desc-biascorrect_T2w_brain.nii.gz", "sub-01_ses-a_space-T2w_desc-preproc_T2w_brain.nii.gz"),
+    ],
+)
+def test_publish_phase1_names_the_native_space(native_space, src, expected):
+    ns = _publish_phase1_namer(native_space)
+    name = ns["replace_desc_with_preproc"](src)
+    assert str(name) == expected
+    ns["validate_preproc_modality"](name, src)
+
+
+def test_publish_phase1_callers_pass_a_role():
+    wf = (REPO / "workflows" / "anatomical_workflow.nf").read_text()
+    assert "ANAT_PUBLISH_PHASE1(phase1_publish_input, config_file, 'primary')" in wf
+    assert "ANAT_PUBLISH_T2W(t2w_publish_input, config_file, 'secondary')" in wf

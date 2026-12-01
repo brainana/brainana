@@ -1,0 +1,12 @@
+{
+  "Description": "Synthetic T2-weighted template in NMT2Sym space. NOT an original NMT v2 template (NMT v2 has no T2w): built for brainana so that subjects with a T2w and no T1w can be registered to NMT2Sym.",
+  "Method": "mean of 61 PRIME-DE T2w images (one session per animal, 12 sites), each brought to NMT2Sym res-05 by brainana 3.1.0 through the subject's own T1w->NMT2Sym registration (T2w->T1w rigid + T1w->NMT2Sym SyN); each image divided by its median inside the template brain mask; images whose within-brain correlation with a first-pass median was below 0.604 (median - 3 MAD) were dropped.",
+  "IntensityScale": "float32; scaled x496.301 so the within-brain 99th percentile equals that of tpl-NMT2Sym_res-05_T1w (same dynamic range as the T1w template). Absolute values carry no meaning.",
+  "Inputs": "T2w_inputs.tsv (used and skipped files, with reasons)",
+  "NumberOfImages": 61,
+  "Source": "Synthetic T2w built from PRIME-DE brainana v3.1.0 outputs of 61 animals; inputs listed in T2w_inputs.tsv (paths relative to that derivatives dataset)",
+  "GeneratedBy": "build_t2w_template.py (brainana T2w template builder; not shipped)",
+  "Date": "2026-11-30",
+  "Extent": "whole head",
+  "Resampling": "resampled from tpl-NMT2Sym_res-05_T2w (Gaussian anti-aliasing when coarser, 3rd-order B-spline); brain = x nonzero of tpl-NMT2Sym_res-1_T1w_brain"
+}

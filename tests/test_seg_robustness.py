@@ -307,9 +307,9 @@ def test_search_region_holds_the_brain_and_drops_the_air():
         PRIOR_TEMPLATE_BRAINMASK, PRIOR_TEMPLATE_HEAD, _template_file, search_region,
     )
 
-    head_img = nib.load(str(_template_file(PRIOR_TEMPLATE_HEAD)))
+    head_img = nib.load(str(_template_file(PRIOR_TEMPLATE_HEAD.format(contrast="T1w"))))
     brain = np.asanyarray(nib.load(str(_template_file(PRIOR_TEMPLATE_BRAINMASK))).dataobj) > 0
-    region, _ = search_region(_template_file(PRIOR_TEMPLATE_HEAD))
+    region, _ = search_region(_template_file(PRIOR_TEMPLATE_HEAD.format(contrast="T1w")))
     air = np.asanyarray(head_img.dataobj) < 1e-3
     air &= ~__import__("scipy.ndimage", fromlist=["x"]).binary_dilation(~air, iterations=3)
     # The fit region may miss dark surface voxels open to the outside (hole
@@ -332,7 +332,7 @@ def prior_env(seg_env, monkeypatch):
     calls, roi_calls = [], []
     state["region_inputs"], state["roi_kwargs"] = [], []
 
-    def fake_register(image_path, work_dir, atlas_name, config, logger):
+    def fake_register(image_path, work_dir, atlas_name, config, logger, contrast="T1w"):
         calls.append(Path(image_path).name)
         return _prior(template, np.where(template, 7, 0))
 
@@ -348,6 +348,9 @@ def prior_env(seg_env, monkeypatch):
     monkeypatch.setattr(sp, "register_template_prior", fake_register)
     monkeypatch.setattr(sp, "search_region", fake_region)
     monkeypatch.setattr(fseg, "apply_roi_wm_fix", fake_roi_fix)
+    # The fake CNN writes one label (3); as the template's only cortical label it
+    # is never under its share. Tests of the label check override this.
+    monkeypatch.setattr(pp, "_template_cortex_shares", lambda atlas: {3: 1.0})
     real_seg = pp.run_segmentation
 
     def seg_with_labels(input_image, output_dir, **kw):
@@ -446,6 +449,66 @@ def test_undersized_mask_with_a_small_miss_triggers(prior_env, monkeypatch):
     monkeypatch.setattr(pp, "_template_brain_volume_mm3", lambda: 40.0**3)
     _, qc = run_prior({"enabled": "auto"}, {"enabled": True})
     assert qc["SegmentationPasses"] == 1  # same miss, normal-sized mask
+
+
+# ------------------------------------------- local misses: per-label volume
+
+
+def test_label_volume_ratio_is_share_over_template_share(tmp_path, monkeypatch):
+    from nhp_mri_prep.operations import preprocessing as pp
+
+    seg = np.zeros((10, 10, 10), np.int16)
+    seg[:5] = 1  # 500 voxels
+    seg[5:8] = 2  # 300 voxels
+    seg[8:] = 9  # 200 voxels, not cortical
+    f = _nifti(tmp_path / "seg.nii.gz", seg)
+    monkeypatch.setattr(pp, "_template_cortex_shares", lambda atlas: {1: 0.5, 2: 0.5})
+    check = pp._label_volume_check(f, "ARM2", 0.65)
+    # label 2: 0.3 of the brain vs 0.5 in the template -> 0.6
+    assert check["MinLabelRatio"] == 0.6 and check["Low"] is True
+    assert pp._label_volume_check(f, "ARM2", 0.5)["Low"] is False
+    assert pp._label_volume_check(f, "ARM2", None) == {}
+
+
+def test_real_atlas_shares_cover_cortex_only():
+    from nhp_mri_prep.operations import preprocessing as pp
+
+    shares = pp._template_cortex_shares("ARM2")
+    assert shares and len(shares) == 34  # ARM2: 17 cortical regions per hemisphere
+    assert 0.3 < sum(shares.values()) < 0.8  # cortex is part of the labelled brain
+
+
+def test_low_cortical_label_triggers_second_pass(prior_env, monkeypatch):
+    """Whole-mask checks agree, but a cortical label is far below its template share."""
+    from nhp_mri_prep.operations import preprocessing as pp
+
+    state, run_prior, _, _ = prior_env
+    monkeypatch.setattr(pp, "_template_cortex_shares", lambda atlas: {3: 0.5, 5: 0.5})
+    state["mask_side"] = [44, 44]
+    _, qc = run_prior({"enabled": "auto"}, {"enabled": True})
+    assert qc["PreInferenceN4"]["Trigger"] == "label volume"
+    assert qc["Pass1"]["LabelVolumeCheck"]["MinLabelRatio"] == 0.0
+    assert qc["Pass1"]["LabelVolumeCheck"]["LabelsBelow"]
+
+
+def test_label_check_can_be_switched_off(prior_env, monkeypatch):
+    from nhp_mri_prep.operations import preprocessing as pp
+
+    state, run_prior, _, _ = prior_env
+    monkeypatch.setattr(pp, "_template_cortex_shares", lambda atlas: {3: 0.5, 5: 0.5})
+    state["mask_side"] = [44]
+    _, qc = run_prior({"enabled": "auto", "min_label_ratio": None}, {"enabled": True})
+    assert qc["SegmentationPasses"] == 1 and "LabelVolumeCheck" not in qc
+
+
+def test_low_label_triggers_without_the_prior(prior_env, monkeypatch):
+    from nhp_mri_prep.operations import preprocessing as pp
+
+    state, run_prior, calls, _ = prior_env
+    monkeypatch.setattr(pp, "_template_cortex_shares", lambda atlas: {3: 0.5, 5: 0.5})
+    state["mask_side"] = [44, 44]
+    _, qc = run_prior({"enabled": "auto"}, {"enabled": False})
+    assert calls == [] and qc["PreInferenceN4"]["Trigger"] == "label volume"
 
 
 # ------------------------------------------- output spaces other than NMT2Sym

@@ -30,8 +30,7 @@ WORKFLOWS = sorted((REPO / "workflows").glob("*.nf"))
 # Scope note: deliberately limited to the surface-reconstruction family, which is
 # what this guard was written for. Widening it to SKULLSTRIPPING / REGISTRATION /
 # APPLY_TRANSFORMS surfaces pre-existing processes that match no selector either --
-# ANAT_REGISTRATION_T2W, ANAT_REGISTRATION_PASSTHROUGH(_T2W),
-# ANAT_SKULLSTRIPPING_T2W, FUNC_APPLY_TRANSFORMS_MASK, QC_REGISTRATION(_FUNC,
+# ANAT_REGISTRATION_PASSTHROUGH, FUNC_APPLY_TRANSFORMS_MASK, QC_REGISTRATION(_FUNC,
 # _FUNC_INTERMEDIATE), QC_SKULLSTRIPPING(_FUNC), QC_T2W_TO_T1W_REGISTRATION. Some of
 # those are genuinely light and some may be under-resourced for the same reason
 # documented above, but auditing and re-sizing them is a separate change. Widen

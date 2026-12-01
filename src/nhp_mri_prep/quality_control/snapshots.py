@@ -9,6 +9,8 @@ All snapshots are generated using clean, publication-ready visualizations.
 import os
 import logging
 import matplotlib.pyplot as plt
+from matplotlib.collections import LineCollection
+from matplotlib.lines import Line2D
 import numpy as np
 import pandas as pd
 import nibabel as nib
@@ -17,12 +19,6 @@ from typing import Dict, Union, List, Optional
 from PIL import Image
 import tempfile
 import shutil
-import subprocess
-
-try:
-    from fastsurfer_surfrecon.io.surface import convert_fs_surface_to_gifti
-except Exception:
-    convert_fs_surface_to_gifti = None
 
 from .mri_plotting import (
     create_overlay_grid_3xN,
@@ -47,7 +43,6 @@ from .mri_plotting import (
     CBAR_GRADIENT_WIDTH_RATIO,
     CBAR_TARGET_WIDTH_RATIO,
 )
-from ..utils.system import check_dependency
 
 # Try to import surfplot
 SURFPLOT_AVAILABLE = False
@@ -1136,182 +1131,227 @@ def _create_before_after_comparison(
     return None  # Function doesn't need to return a figure anymore
 
 
-def _get_scene_file_path() -> Path:
-    """Get path to Vol_Surface.scene resource file.
+# Surface outline colours for the surface-reconstruction snapshot (on a gray T1w).
+# FreeSurfer convention: white surface blue, pial red.
+SURF_WHITE_COLOR = "#0000F5"
+SURF_PIAL_COLOR = "#FE5444"
+SURF_LINE_WIDTH = 1.2  # points, both surfaces
+# T1w display window, as percentiles of brain voxels.
+SURF_T1W_WINDOW_PCT = (5, 95)
+
+# The two in-plane voxel axes (horizontal, vertical) for a slice normal to axis 0, 1, 2.
+_IN_PLANE = ((1, 2), (0, 2), (0, 1))
+# Slice axis of each figure row, top to bottom: axial, sagittal, coronal (as create_overlay_grid_3xN).
+_ROW_AXES = (2, 0, 1)
+
+
+def _mesh_plane_segments(
+    verts: np.ndarray, faces: np.ndarray, axis: int, pos: float
+) -> np.ndarray:
+    """Intersect a triangle mesh with the plane ``verts[:, axis] == pos``.
+
+    Args:
+        verts: (n, 3) vertex coordinates (voxel units of the displayed volume)
+        faces: (m, 3) triangle vertex indices
+        axis: Axis normal to the plane (0, 1 or 2)
+        pos: Plane position along ``axis``
 
     Returns:
-        Path to the scene file
-
-    Raises:
-        FileNotFoundError: If scene file is not found
+        (k, 2, 2) array of line segments, in the two in-plane axes of ``_IN_PLANE``.
     """
-    # Get directory of this file (snapshots.py)
-    module_dir = Path(__file__).parent
-    scene_file = module_dir / "resources" / "Vol_Surface.scene"
+    # A tiny offset keeps vertices from lying exactly on the plane.
+    d = verts[:, axis] - (pos + 1e-4)
+    side = d[faces] > 0  # (m, 3)
+    f = faces[side.any(1) & ~side.all(1)]
+    if len(f) == 0:
+        return np.empty((0, 2, 2))
+    # Edges (0,1), (1,2), (2,0); a crossing triangle has exactly two crossing edges.
+    a, b = f, f[:, [1, 2, 0]]
+    da, db = d[a], d[b]
+    edge_cross = (da > 0) != (db > 0)  # (k, 3)
+    t = da / np.where(edge_cross, da - db, 1.0)
+    pts = verts[a] + t[..., None] * (verts[b] - verts[a])  # (k, 3, 3)
+    return pts[edge_cross][:, _IN_PLANE[axis]].reshape(-1, 2, 2)
 
-    if not scene_file.exists():
-        raise FileNotFoundError(
-            f"Scene file not found: {scene_file}\n"
-            "This file should be packaged with the installation. "
-            "Please ensure nhp_mri_prep is properly installed and the scene file "
-            "is present in quality_control/resources/Vol_Surface.scene"
-        )
-    return scene_file
+
+def _tkr_to_canonical_vox(img, canon) -> np.ndarray:
+    """4x4 map from FreeSurfer tkr RAS of ``img`` to voxels of ``canon``.
+
+    FreeSurfer surfaces are in tkr RAS of norm.mgz -> scanner RAS -> canonical voxels.
+    """
+    return (
+        np.linalg.inv(canon.affine)
+        @ img.affine
+        @ np.linalg.inv(img.header.get_vox2ras_tkr())
+    )
 
 
 def create_surf_recon_tissue_seg_qc(
     fs_subject_dir: Union[str, Path],
     save_f: Union[str, Path],
     modality: str = "anat",
-    num_slices: int = 6,  # Not used in Workbench implementation, kept for compatibility
+    num_slices: int = 6,
     logger: Optional[logging.Logger] = None,
     **kwargs,
 ) -> Dict[str, str]:
     """
     Generate surface reconstruction tissue segmentation quality control visualization.
 
-    Uses Connectome Workbench to create a 3D visualization of FreeSurfer surfaces
-    (white and pial) overlaid on the brain volume. This replaces the previous
-    rasterization-based 2D slice approach with a Workbench-based 3D rendering.
+    Draws the white (blue) and pial (red) surfaces of both hemispheres as outlines on
+    ``mri/norm.mgz``: one row each of axial, sagittal and coronal slices, placed across
+    the brain and cropped to it. Outlines are exact intersections of the surface meshes
+    with each slice plane.
 
     Args:
         fs_subject_dir: Path to FreeSurfer subject directory (e.g., 'fastsurfer/sub-XXX')
         save_f: Full path for output PNG file (e.g., 'figures/sub-01_desc-surfReconTissueSeg_T1w.png')
         modality: Imaging modality ("anat" or "func")
-        num_slices: Number of slices per orientation (not used, kept for compatibility)
+        num_slices: Number of slices per orientation
         logger: Logger instance
 
     Returns:
         Dictionary with snapshot file paths: {f"{modality}_surf_recon_tissue_seg_overlay": str(output_path)}
-
-    Raises:
-        RuntimeError: If required tools (wb_command, mris_convert, mri_convert) are not available
-        FileNotFoundError: If required input files or scene file are not found
     """
+    margin = 3  # voxels kept around the brain bounding box
+    trim = 0.15  # slices span the brain extent minus this fraction at each end
+    panel_h = 2.6  # inches for the shortest panel row
+    title_h = 0.4  # inches above the panels, for the legend
+    target_width_px = 2400
+
     if logger is None:
         logger = logging.getLogger(__name__)
 
     fs_subject_dir = Path(fs_subject_dir)
     output_path = Path(save_f)
     logger.info(
-        f"QC: creating {modality} surface reconstruction tissue segmentation overlay (Workbench-based)"
+        f"QC: creating {modality} surface reconstruction tissue segmentation overlay"
     )
 
+    brain_f = fs_subject_dir / "mri" / "norm.mgz"
+    surf_files = {
+        name: [fs_subject_dir / "surf" / f"{hemi}.{name}" for hemi in ("lh", "rh")]
+        for name in ("white", "pial")
+    }
+    for file_path in [brain_f, *surf_files["white"], *surf_files["pial"]]:
+        if not file_path.exists():
+            logger.error(f"QC: {file_path.name} file not found - {file_path}")
+            return {}
+
+    fig = None
     try:
-        # Step 1: Validate external tools
-        logger.info("QC: checking external tool dependencies...")
-        if not check_dependency("wb_command", logger):
-            raise RuntimeError(
-                "wb_command not found. Connectome Workbench is required."
-            )
-        if not check_dependency("mri_convert", logger):
-            raise RuntimeError("mri_convert not found. FreeSurfer is required.")
+        img = nib.load(str(brain_f))
+        # Display in RAS voxel order so every subject is drawn the same way round.
+        canon = nib.as_closest_canonical(img)
+        vol = np.asarray(canon.dataobj, dtype=np.float32)
+        zooms = np.array(canon.header.get_zooms()[:3], dtype=float)
+        tkr_to_vox = _tkr_to_canonical_vox(img, canon)
+        surfs = {}
+        for name, files in surf_files.items():
+            surfs[name] = []
+            for f in files:
+                v, faces = nib.freesurfer.read_geometry(str(f))
+                surfs[name].append((nib.affines.apply_affine(tkr_to_vox, v), faces))
 
-        # Step 2: Construct file paths from FreeSurfer directory structure
-        surf_dir = fs_subject_dir / "surf"
-        mri_dir = fs_subject_dir / "mri"
+        mask = vol > 0
+        if not mask.any():
+            logger.error(f"QC: norm.mgz is empty - {brain_f}")
+            return {}
+        nz = np.nonzero(mask)
+        lo = np.array([x.min() for x in nz])
+        hi = np.array([x.max() for x in nz])
+        vmin, vmax = np.percentile(vol[mask], SURF_T1W_WINDOW_PCT)
 
-        # Surface files (using .white and .pial, not .smoothwm)
-        lh_white_f = surf_dir / "lh.white"
-        rh_white_f = surf_dir / "rh.white"
-        lh_pial_f = surf_dir / "lh.pial"
-        rh_pial_f = surf_dir / "rh.pial"
+        # One mm scale for every panel: each row is as tall as its plane's vertical extent,
+        # every column as wide as the widest horizontal extent; the shortest row is panel_h.
+        extent = (hi - lo + 1 + 2 * margin) * zooms
+        row_mm = [extent[_IN_PLANE[a][1]] for a in _ROW_AXES]
+        col_mm = max(extent[_IN_PLANE[a][0]] for a in _ROW_AXES)
+        inch_per_mm = panel_h / min(row_mm)
+        fig_w = col_mm * inch_per_mm * num_slices
+        fig_h = sum(row_mm) * inch_per_mm + title_h
+        fig, axes = plt.subplots(
+            3,
+            num_slices,
+            figsize=(fig_w, fig_h),
+            squeeze=False,
+            facecolor="black",
+            gridspec_kw={"height_ratios": row_mm},
+        )
 
-        # T1w brain file
-        brain_f = mri_dir / "norm.mgz"
-
-        # Step 3: Validate input files exist
-        logger.info("QC: validating input files...")
-        for file_path, name in [
-            (brain_f, "norm.mgz"),
-            (lh_white_f, "lh.white"),
-            (rh_white_f, "rh.white"),
-            (lh_pial_f, "lh.pial"),
-            (rh_pial_f, "rh.pial"),
-        ]:
-            if not file_path.exists():
-                logger.error(f"QC: {name} file not found - {file_path}")
-                return {}
-
-        # Step 4: Get scene file path
-        scene_file = _get_scene_file_path()
-        logger.info(f"QC: using scene file: {scene_file}")
-
-        # Step 5: Create working directory (Nextflow work dir)
-        # Use output_path.parent as the base (Nextflow manages this)
-        work_dir = output_path.parent / "volsurf_work"
-        work_dir.mkdir(parents=True, exist_ok=True)
-        logger.info(f"QC: working directory: {work_dir}")
-
-        # Step 6: Prepare GIFTI surfaces for scene rendering.
-        # Prefer pre-generated surfaces from surf_dir; fallback to on-the-fly conversion.
-        logger.info("QC: preparing GIFTI surfaces...")
-        lh_white_gii = work_dir / "lh.white.surf.gii"
-        rh_white_gii = work_dir / "rh.white.surf.gii"
-        lh_pial_gii = work_dir / "lh.pial.surf.gii"
-        rh_pial_gii = work_dir / "rh.pial.surf.gii"
-
-        precomputed_giis = [
-            (surf_dir / "lh.white.surf.gii", lh_white_f, lh_white_gii),
-            (surf_dir / "rh.white.surf.gii", rh_white_f, rh_white_gii),
-            (surf_dir / "lh.pial.surf.gii", lh_pial_f, lh_pial_gii),
-            (surf_dir / "rh.pial.surf.gii", rh_pial_f, rh_pial_gii),
-        ]
-
-        if all(pre_gii.exists() for pre_gii, _, _ in precomputed_giis):
-            logger.info("QC: using pre-generated GIFTI surfaces from surf directory")
-            for pre_gii, _, out_gii in precomputed_giis:
-                shutil.copy2(pre_gii, out_gii)
-        else:
-            logger.info(
-                "QC: pre-generated GIFTI surfaces missing, using fallback conversion"
-            )
-            if not check_dependency("mris_convert", logger):
-                raise RuntimeError(
-                    "mris_convert not found. FreeSurfer is required for fallback GIFTI conversion."
+        for row, ax_i in enumerate(_ROW_AXES):
+            h_ax, v_ax = _IN_PLANE[ax_i]
+            span = hi[ax_i] - lo[ax_i]
+            positions = np.round(
+                np.linspace(lo[ax_i] + trim * span, hi[ax_i] - trim * span, num_slices)
+            ).astype(int)
+            for ax, k in zip(axes[row], positions):
+                ax.imshow(
+                    np.take(vol, k, axis=ax_i).T,  # rows = v_ax, cols = h_ax
+                    cmap="gray",
+                    origin="lower",
+                    vmin=vmin,
+                    vmax=vmax,
+                    interpolation="nearest",
+                    aspect=zooms[v_ax] / zooms[h_ax],
+                )
+                for name, color in (
+                    ("white", SURF_WHITE_COLOR),
+                    ("pial", SURF_PIAL_COLOR),
+                ):
+                    segs = np.concatenate(
+                        [
+                            _mesh_plane_segments(v, faces, ax_i, float(k))
+                            for v, faces in surfs[name]
+                        ]
+                    )
+                    if len(segs):
+                        ax.add_collection(
+                            LineCollection(
+                                segs, colors=color, linewidths=SURF_LINE_WIDTH
+                            )
+                        )
+                ax.set_xlim(lo[h_ax] - margin - 0.5, hi[h_ax] + margin + 0.5)
+                ax.set_ylim(lo[v_ax] - margin - 0.5, hi[v_ax] + margin + 0.5)
+                ax.set_axis_off()
+                # Slice position in scanner coordinates (mm).
+                ijk = np.zeros(3)
+                ijk[ax_i] = k
+                mm = nib.affines.apply_affine(canon.affine, ijk)[ax_i]
+                ax.text(
+                    0.98,
+                    0.02,
+                    f"{'XYZ'[ax_i]}={mm:.0f}",
+                    color="white",
+                    fontsize=9,
+                    ha="right",
+                    va="bottom",
+                    transform=ax.transAxes,
                 )
 
-            for _, in_surf, out_gii in precomputed_giis:
-                convert_fs_surface_to_gifti(in_surf, out_gii, apply_cras=True)
-
-        # Step 7: Convert volume to NIfTI
-        logger.info("QC: converting volume to NIfTI format...")
-        brain_nii = work_dir / "norm.nii.gz"
-        subprocess.run(
-            ["mri_convert", str(brain_f), str(brain_nii)],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-
-        # Step 8: Copy scene file to working directory
-        logger.info("QC: copying scene file to working directory...")
-        work_scene_file = work_dir / "Vol_Surface.scene"
-        shutil.copy2(scene_file, work_scene_file)
-        # Keep scene volume reference aligned with the converted file name.
-        scene_text = work_scene_file.read_text()
-        work_scene_file.write_text(
-            scene_text.replace("brain.finalsurfs.nii.gz", "norm.nii.gz")
-        )
-
-        # Step 9: Render scene using Connectome Workbench
-        logger.info("QC: rendering scene with Connectome Workbench...")
-        # Ensure output directory exists
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-
-        subprocess.run(
-            [
-                "wb_command",
-                "-show-scene",
-                str(work_scene_file),
-                "1",
-                str(output_path),
-                "2400",
-                "1000",
+        fig.legend(
+            handles=[
+                Line2D([], [], color=SURF_WHITE_COLOR, lw=2, label="white surface"),
+                Line2D([], [], color=SURF_PIAL_COLOR, lw=2, label="pial surface"),
             ],
-            check=True,
-            capture_output=True,
-            text=True,
+            loc="upper center",
+            ncol=2,
+            frameon=False,
+            fontsize=11,
+            labelcolor="white",
+        )
+        fig.subplots_adjust(
+            left=0.005,
+            right=0.995,
+            bottom=0.005,
+            top=1 - title_h / fig_h,
+            wspace=0.02,
+            hspace=0.04,
+        )
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(
+            output_path,
+            dpi=max(80, round(target_width_px / fig_w)),
+            facecolor="black",
         )
 
         logger.info(
@@ -1319,25 +1359,15 @@ def create_surf_recon_tissue_seg_qc(
         )
         return {f"{modality}_surf_recon_tissue_seg_overlay": str(output_path)}
 
-    except FileNotFoundError as e:
-        logger.error(f"QC: Required file not found - {e}")
-        return {}
-    except subprocess.CalledProcessError as e:
-        logger.error(
-            f"QC: Command failed - {e.cmd}: {e.stderr if e.stderr else 'no error output'}"
-        )
-        return {}
-    except RuntimeError as e:
-        logger.error(f"QC: {e}")
-        return {}
     except Exception as e:
         logger.error(
             f"QC: surface reconstruction tissue segmentation overlay generation failed - {e}"
         )
-        import traceback
-
-        logger.debug(traceback.format_exc())
+        logger.debug("QC: traceback", exc_info=True)
         return {}
+    finally:
+        if fig is not None:
+            plt.close(fig)
 
 
 def create_cortical_surf_and_measures_qc(

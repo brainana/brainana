@@ -5,6 +5,7 @@ This module contains all preprocessing functions for both anatomical and functio
 including slice timing correction, motion correction, despike, skull stripping, and bias correction.
 """
 
+import functools
 import os
 import shutil
 import pandas as pd
@@ -56,7 +57,7 @@ from ..utils.mri import (
     write_inner_box_mask,
 )
 
-from fastsurfer_nn.inference.segmentation import run_segmentation
+from fastsurfer_nn.inference.segmentation import SEG_MODELS, resolve_seg_model, run_segmentation
 
 # %%
 # Default for template padding during conform (fraction of dimension, e.g. 0.1 = 10% per side)
@@ -391,6 +392,7 @@ def conform_to_template(
     rigid_method: str = "flirt",
     emit_full_fov: bool = False,
     config: Optional[Dict[str, Any]] = None,
+    contrast: str = "T1w",
 ) -> Dict[str, str]:
     """Conform input image to template space using rigid registration.
 
@@ -418,6 +420,8 @@ def conform_to_template(
             extra image is a leaf output that no downstream step consumes.
         config: Pipeline configuration, forwarded to the skullstripping pass so it
             honours general.gpu_device (None: defaults, i.e. "auto").
+        contrast: Anatomical contrast ('T1w' or 'T2w') of ``imagef``; picks the
+            skullstripping model for ``modal='anat'``.
 
     Returns:
         Dictionary with output file paths:
@@ -488,6 +492,7 @@ def conform_to_template(
                     output_name="brain_for_conform.nii.gz",
                     config=config,
                     logger=logger,
+                    contrast=contrast,
                 )
 
                 # Get the brain mask and brain-extracted image paths
@@ -1449,8 +1454,13 @@ def apply_segmentation(
     output_name: str,
     config: Dict[str, Any],
     logger: Optional[logging.Logger] = None,
+    contrast: str = "T1w",
 ) -> Dict[str, str]:
     """Perform brain segmentation using fastsurfer_nn.
+
+    ``contrast`` (T1w, T2w) selects the CNN model (``fastSurferCNN.model`` overrides it
+    only for images of the model's contrast) and the template the brain-coverage check
+    registers. The V1 white-matter fix (T1w templates, surfaces only) runs for T1w only.
 
     This function performs multi-class atlas segmentation using fastsurfer_nn,
     which produces a brain mask, segmentation, and optionally a hemimask.
@@ -1544,9 +1554,17 @@ def apply_segmentation(
         gpu_device = config.get("general", {}).get("gpu_device")
         if gpu_device is None:
             gpu_device = fscnn_cfg.get("gpu_device", "auto")
+        if contrast != "T1w" and fix_roi_wm:
+            if fscnn_cfg.get("fix_roi_wm") is True or fscnn_cfg.get("fix_V1_WM") is True:
+                logger.warning(f"Segmentation: V1 WM fix is T1w-only; skipped for {contrast}")
+            fix_roi_wm = False
+        # One model per image, by contrast; an explicit fastSurferCNN.model applies only
+        # to images of its contrast (resolve_seg_model).
         segmentation_kwargs = {
             "input_image": image_path,
             "modal": modal,
+            "contrast": contrast,
+            "model": resolve_seg_model(contrast, fscnn_cfg.get("model", "auto"), logger),
             "output_dir": temp_output_dir,
             "device_id": gpu_device,
             "logger": logger,
@@ -1769,6 +1787,13 @@ UNDERSIZED_MIN_MISSED_CM3 = 0.25
 # Pass 2 is kept unless its Dice with the template falls below pass 1's by
 # more than this.
 PASS2_DICE_TOLERANCE = 0.005
+# A local miss (one lobe dark under a surface coil) costs the whole mask too
+# little for the template prior to see. Per cortical label: its share of the
+# segmented brain over its share of the template atlas. Correct T1w v4
+# segmentations measure >= 0.70 (held-out test + val, lowest cortical label per
+# session); rockefeller 032116 (right lateral PFC dropped) 0.60, iscmj 032312
+# 0.48. Below this, the second pass runs. Subcortical labels vary too much.
+LABEL_VOLUME_MIN_RATIO = 0.65
 
 
 def _template_brain_volume_mm3() -> Optional[float]:
@@ -1786,6 +1811,65 @@ def _template_brain_volume_mm3() -> Optional[float]:
         return None
     data = np.asanyarray(img.dataobj)
     return float(np.count_nonzero(data) * np.prod(img.header.get_zooms()[:3]))
+
+
+@functools.lru_cache(maxsize=4)
+def _template_cortex_shares(atlas_name: str) -> Optional[Dict[int, float]]:
+    """Share of the labelled template brain taken by each cortical label of ``atlas_name``
+    (NMT2Sym res-05 atlas; cortical = roiinfo region "cortex"). None when unavailable."""
+    from fastsurfer_nn.atlas.atlas_manager import get_atlas_manager
+    from fastsurfer_nn.inference.segmentation import _resolve_atlas_path
+
+    from .segmentation_prior import PRIOR_ATLAS
+
+    try:
+        roi = pd.read_csv(get_atlas_manager(atlas_name).roiinfo_path, sep=None, engine="python")
+        cortex = set(roi.loc[roi["region"].astype(str) == "cortex", "key"].astype(int))
+        data = np.asanyarray(nib.load(str(_resolve_atlas_path(PRIOR_ATLAS.format(atlas=atlas_name)))).dataobj)
+    except Exception:  # noqa: BLE001 - a missing reference only disables the check
+        return None
+    ids, counts = np.unique(data[data > 0].astype(np.int64), return_counts=True)
+    total = counts.sum()
+    return {int(i): float(c) / total for i, c in zip(ids, counts) if int(i) in cortex}
+
+
+def _label_volume_check(
+    seg_path: Union[str, Path], atlas_name: Optional[str], min_ratio: Optional[float]
+) -> Dict[str, Any]:
+    """Lowest cortical label volume share relative to the template atlas.
+
+    ratio = (label voxels / labelled voxels in the segmentation) / (the same in the template
+    atlas). A label far below its template share means the CNN dropped part of a region (a
+    local miss the whole-mask checks cannot see). Returns {} when the check cannot run.
+    """
+    if min_ratio is None or not atlas_name:
+        return {}
+    shares = _template_cortex_shares(atlas_name)
+    if not shares:
+        return {}
+    seg = np.asanyarray(nib.load(str(seg_path)).dataobj)
+    ids, counts = np.unique(seg[seg > 0].astype(np.int64), return_counts=True)
+    if counts.sum() == 0:
+        return {}
+    have = dict(zip(ids.tolist(), (counts / counts.sum()).tolist()))
+    ratios = {k: have.get(k, 0.0) / s for k, s in shares.items() if s > 0}
+    low = min(ratios, key=ratios.get)
+    names = {}
+    try:
+        from fastsurfer_nn.atlas.atlas_manager import get_atlas_manager
+
+        roi = pd.read_csv(get_atlas_manager(atlas_name).roiinfo_path, sep=None, engine="python")
+        names = dict(zip(roi["key"].astype(int), roi["hemi"].astype(str) + "-" + roi["name"].astype(str)))
+    except Exception:  # noqa: BLE001 - names are cosmetic
+        pass
+    below = sorted((k for k, r in ratios.items() if r < min_ratio), key=ratios.get)
+    return {
+        "MinLabelRatio": round(ratios[low], 3),
+        "Label": names.get(low, str(low)),
+        "LabelsBelow": [names.get(k, str(k)) for k in below],
+        "MinRatio": min_ratio,
+        "Low": bool(below),
+    }
 
 
 def _require_nonempty_mask(mask_path: Union[str, Path], logger: logging.Logger) -> None:
@@ -1923,8 +2007,10 @@ def _anat_segmentation_checks(
     input runs when forced, when the template finds more than
     ``min_missed_cm3`` of brain the first pass missed, when the first mask is
     under 80% of the template brain and the template finds more than
-    ``UNDERSIZED_MIN_MISSED_CM3`` missed, or -- only when the prior is off or
-    its registration failed -- on the undersized mask alone. The second pass is kept unless it agrees with
+    ``UNDERSIZED_MIN_MISSED_CM3`` missed, when a cortical label's volume share is
+    under ``min_label_ratio`` of its template-atlas share (a local miss), or -- only
+    when the prior is off or its registration failed -- on the undersized mask
+    alone. The second pass is kept unless it agrees with
     the template worse than the first. The ROI white-matter fix (``roi_fix``,
     the keyword arguments of ``apply_roi_wm_fix``) then runs once, on the pass
     kept.
@@ -1938,6 +2024,11 @@ def _anat_segmentation_checks(
     qc: Dict[str, Any] = _intensity_cap_check(image_path, logger)
     qc.update(_mask_volume_check(result["brain_mask"], config, logger))
     qc["SegmentationPasses"] = 1
+    # The CNN model the segmentation ran with, as its checkpoint stem (e.g. T2w_seg-ARM2).
+    seg_model = resolve_seg_model(
+        segmentation_kwargs.get("contrast", "T1w"), segmentation_kwargs.get("model")
+    )
+    qc["SegmentationModel"] = SEG_MODELS[seg_model].replace("_planexxx.pkl", "")
 
     n4_cfg = fscnn_cfg.get("pre_inference_n4") or {}
     n4_mode = n4_cfg.get("enabled", "auto")
@@ -1945,6 +2036,27 @@ def _anat_segmentation_checks(
     prior_on = prior_cfg.get("enabled", True) is not False
     min_missed = float(prior_cfg.get("min_missed_cm3", TEMPLATE_PRIOR_MIN_MISSED_CM3))
     use_prior = prior_on and bool(result.get("atlas_name"))
+
+    # Local misses: a cortical label far below its template share (None disables).
+    min_label_ratio = n4_cfg.get("min_label_ratio", LABEL_VOLUME_MIN_RATIO)
+    label_check: Dict[str, Any] = {}
+    if result.get("segmentation"):
+        try:
+            label_check = _label_volume_check(
+                result["segmentation"], result.get("atlas_name"),
+                None if min_label_ratio is None else float(min_label_ratio),
+            )
+        except Exception as e:  # noqa: BLE001 - a check, never a failure
+            logger.warning(f"QC: label volume check failed: {e}")
+    if label_check:
+        qc["LabelVolumeCheck"] = {k: v for k, v in label_check.items() if k != "Low"}
+        if label_check["Low"]:
+            logger.warning(
+                f"QC: cortical label {label_check['Label']} has {label_check['MinLabelRatio']:.2f}x "
+                f"its template volume share (< {label_check['MinRatio']}): part of it was "
+                "probably not segmented"
+            )
+    labels_low = bool(label_check.get("Low"))
 
     def load(path):
         return np.asanyarray(nib.load(str(path)).dataobj)
@@ -2001,7 +2113,7 @@ def _anat_segmentation_checks(
         return result, qc
 
     if not use_prior and n4_mode is not True and not (
-        n4_mode == "auto" and qc.get("MaskUndersized")
+        n4_mode == "auto" and (qc.get("MaskUndersized") or labels_low)
     ):
         return finish(result)
 
@@ -2024,6 +2136,7 @@ def _anat_segmentation_checks(
                 prior = register_template_prior(
                     reframe(n4_path, frame, work_dir / "template_prior" / "n4_in_nmt2sym_world.nii.gz"),
                     work_dir / "template_prior", result["atlas_name"], config, logger,
+                    contrast=segmentation_kwargs.get("contrast", "T1w"),
                 )
                 prior_qc["Engine"] = prior.engine
             except Exception as e:  # noqa: BLE001 - the prior is a check, never a failure
@@ -2057,6 +2170,8 @@ def _anat_segmentation_checks(
             # Without a prior, fall back on volume. With one, a small brain is
             # not a failure: the template registers onto it.
             trigger = "undersized mask"
+        elif labels_low:
+            trigger = "label volume"
 
     if trigger:
         logger.info(
@@ -2111,6 +2226,16 @@ def _anat_segmentation_checks(
             # Top-level fields describe the pass that produced the final segmentation.
             qc.update(_intensity_cap_check(n4_path, logger))
             qc.update(_mask_volume_check(result["brain_mask"], config, logger))
+            if "LabelVolumeCheck" in qc:
+                pass1["LabelVolumeCheck"] = qc.pop("LabelVolumeCheck")
+                try:
+                    final_check = _label_volume_check(
+                        result["segmentation"], result.get("atlas_name"), float(min_label_ratio)
+                    )
+                    if final_check:
+                        qc["LabelVolumeCheck"] = {k: v for k, v in final_check.items() if k != "Low"}
+                except Exception as e:  # noqa: BLE001 - a check, never a failure
+                    logger.warning(f"QC: label volume check on pass 2 failed: {e}")
             qc["Pass1"] = pass1
         else:
             if pass2_error is None:
@@ -2146,6 +2271,7 @@ def apply_skullstripping(
     output_name: str,
     config: Optional[Dict[str, Any]] = None,
     logger: Optional[logging.Logger] = None,
+    contrast: str = "T1w",
 ) -> Dict[str, str]:
     """Perform skullstripping using nhp_skullstrip_nn.
 
@@ -2160,6 +2286,7 @@ def apply_skullstripping(
         config: Configuration dictionary (optional). If provided, should have structure
                 {modal: {'skullstripping': {'gpu_device': ...}}}. If None, uses defaults.
         logger: Logger instance (optional)
+        contrast: Anatomical contrast ('T1w' or 'T2w'); picks the anat model
 
     Returns:
         Dictionary with output file paths:
@@ -2217,6 +2344,7 @@ def apply_skullstripping(
                 output_path=str(brain_mask_path),
                 device_id=dev,
                 logger=logger,
+                contrast=contrast,
             ),
             resolve_device(device_id),
             "skull-strip network",

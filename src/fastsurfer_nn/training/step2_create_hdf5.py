@@ -82,7 +82,7 @@ def load_and_conform_image(image_path, preprocess_params):
     img = nib.load(image_path, mmap=True)
     zoom = img.header.get_zooms()[:3]
 
-    if np.any(np.abs(zoom) < 1e-6):
+    if np.any(np.abs(np.asarray(zoom)) < 1e-6):
         print(f"  ⚠️  SKIPPING: Invalid zoom values in {image_path.name}")
         return None, None
 
@@ -99,6 +99,11 @@ def load_and_conform_image(image_path, preprocess_params):
     # conform() already rescales to [0, RESCALE] range - keep that range in HDF5
     # Dataset loader will normalize to [0, 1] by dividing by RESCALE
     data = np.asarray(conformed_img.dataobj).astype(np.float32)
+    # Voxel size of the CONFORMED image, in the conformed axis order. The plane indices
+    # (get_zoom_indices_for_plane) refer to this order, and inference uses the conformed
+    # zooms too. (Before 2026-11 the original header zooms were stored here, which is wrong
+    # for anisotropic or non-LIA-stored inputs.)
+    zoom = conformed_img.header.get_zooms()[:3]
 
     del img, conformed_img
     return data, zoom
@@ -240,20 +245,67 @@ def _delete_samples_not_in_filter(datasets, subject_filter):
     return num_to_delete
 
 
+def _subjects_in(subjects_ds) -> set:
+    return {str(s.decode("utf-8") if isinstance(s, bytes) else s).strip() for s in subjects_ds[:]}
+
+
+def _drop_stale_and_filtered(datasets, grp, sources, all_image_files, image_files, label_dir,
+                             subject_filter):
+    """Clean an existing HDF5 group before (re)processing; returns the image files to process.
+
+    * stale: a subject whose image/label file changed since it was written (``sources``
+      signature) is deleted and queued again - only if it is still in ``subject_filter``.
+    * filtered: slices of subjects no longer in ``subject_filter`` (e.g. moved to the other
+      split) are deleted.
+    ``sources`` (and the group's "sources" attribute) keeps only subjects still in the file.
+    """
+    def stem(f):
+        return f.name.replace(".nii.gz", "").strip()
+
+    stale = set()
+    for image_file in all_image_files:
+        name = stem(image_file)
+        if name in sources and sources[name] != _source_signature(image_file, label_dir):
+            stale.add(name)
+    if subject_filter is not None:
+        stale &= set(subject_filter)
+    if stale:
+        print(f"  {len(stale)} subject(s) changed since they were written; reprocessing: "
+              f"{sorted(stale)[:5]}{' ...' if len(stale) > 5 else ''}")
+        _delete_samples_not_in_filter(datasets, _subjects_in(datasets[4]) - stale)
+        image_files = image_files + [f for f in all_image_files
+                                     if stem(f) in stale and f not in image_files]
+
+    if subject_filter is not None and datasets[0].shape[0] > 0:
+        num_deleted = _delete_samples_not_in_filter(datasets, subject_filter)
+        if num_deleted > 0:
+            print(f"✓ Cleaned up {num_deleted} samples not in subject_filter")
+
+    present = _subjects_in(datasets[4])
+    for name in list(sources):
+        if name not in present:
+            del sources[name]
+    grp.attrs["sources"] = json.dumps(sources)
+    return image_files
+
+
 def _append_to_datasets(datasets, result, subject_name):
     """Append processed subject data to HDF5 datasets."""
     images_ds, labels_ds, weights_ds, zooms_ds, subjects_ds = datasets
     num_slices = result["num_slices"]
     current_len = images_ds.shape[0]
 
+    images = result["images"]
+    if images_ds.dtype == np.uint8:
+        images = np.clip(np.rint(images), 0, 255).astype(np.uint8)
     images_ds.resize(current_len + num_slices, axis=0)
-    images_ds[current_len : current_len + num_slices] = result["images"]
+    images_ds[current_len : current_len + num_slices] = images
 
     labels_ds.resize(current_len + num_slices, axis=0)
-    labels_ds[current_len : current_len + num_slices] = result["labels"]
+    labels_ds[current_len : current_len + num_slices] = result["labels"].astype(labels_ds.dtype)
 
     weights_ds.resize(current_len + num_slices, axis=0)
-    weights_ds[current_len : current_len + num_slices] = result["weights"]
+    weights_ds[current_len : current_len + num_slices] = result["weights"].astype(weights_ds.dtype)
 
     zooms_ds.resize(current_len + num_slices, axis=0)
     zooms_ds[current_len : current_len + num_slices] = result["zooms"]
@@ -314,12 +366,13 @@ def process_subject(
         )
         return None
 
-    # Get cortex labels for weight mask
+    # Cortex classes for the thin-cortex weighting. label_data holds DENSE indices, so the
+    # (sparse) cortex IDs are mapped to this plane's dense indices. (Before 2026-11 the sparse
+    # IDs were matched against dense labels, weighting background and 3 random classes.)
     if num_classes == 2:
         cortex_labels = None
     else:
-        atlas_config = atlas_manager.get_atlas_config(plane)
-        cortex_labels = atlas_config.cortex_labels
+        cortex_labels = set(atlas_manager.cortex_dense(plane))
 
     # Create weight mask
     weights = create_weight_mask(
@@ -432,18 +485,32 @@ def check_memory_and_warn(threshold_percent=85):
     return True
 
 
-def _create_resizable_dataset(
-    hf_group, name, dtype, shape, compression="gzip", compression_opts=4, chunks=True
-):
-    """Create a resizable HDF5 dataset with compression."""
+HDF5_FORMAT_VERSION = "2.0"  # uint8 images/labels, float16 weights, lzf, 1 slice per chunk
+
+
+def _create_resizable_dataset(hf_group, name, dtype, shape):
+    """Resizable dataset, one slice per chunk, lzf (fast to decompress; little CPU)."""
     return hf_group.create_dataset(
         name,
-        data=np.empty(shape, dtype=dtype),
+        shape=shape,
+        dtype=dtype,
         maxshape=(None,) + shape[1:],
-        compression=compression,
-        compression_opts=compression_opts,
-        chunks=chunks,
+        compression="lzf",
+        chunks=(1,) + shape[1:],
     )
+
+
+def _source_signature(image_file, label_dir) -> list:
+    """[image path, size, mtime, label path, size, mtime] (resolved; symlinks followed)."""
+    image_file = Path(image_file)
+    base = image_file.name.replace(".nii.gz", "")
+    labels = sorted(Path(label_dir).glob(f"{base}_*.nii.gz"))
+    sig = []
+    for f in [image_file] + labels[:1]:
+        r = f.resolve()
+        st = r.stat()
+        sig += [str(r), st.st_size, int(st.st_mtime)]
+    return sig
 
 
 def _find_image_label_pairs(image_dir, label_dir):
@@ -619,6 +686,13 @@ def _check_resume_capability(output_hdf5, target_size, preprocess_params):
 
                     if "preprocessing_metadata" in hf_check:
                         meta = hf_check["preprocessing_metadata"]
+                        version = str(meta.attrs.get("version", "1.0"))
+                        if version != HDF5_FORMAT_VERSION:
+                            raise SystemExit(
+                                f"ERROR: {output_hdf5} has HDF5 format {version}, this code writes "
+                                f"{HDF5_FORMAT_VERSION} (uint8, conformed zooms, dense cortex "
+                                f"weights). Write to a new file or move the old one away."
+                            )
                         for key, expected_value in preprocess_params.items():
                             if key in meta.attrs and meta.attrs[key] != expected_value:
                                 print(
@@ -720,30 +794,10 @@ def create_hdf5_dataset(
         output_hdf5, target_size, preprocess_params
     )
 
-    # For mixed mode, track which (subject, plane) combinations are already processed
-    if plane == "mixed" and already_processed:
-        # Load existing subject-plane pairs from HDF5
-        with _safe_open_hdf5(output_hdf5, "r") as hf_check:
-            if str(target_size) in hf_check and "subject" in hf_check[str(target_size)]:
-                # For mixed mode, we can't easily track which planes are done per subject
-                # So we'll just check if subject exists (conservative approach)
-                existing_subjects = set(
-                    str(s.decode("utf-8") if isinstance(s, bytes) else s).strip()
-                    for s in hf_check[str(target_size)]["subject"][:]
-                )
-                original_count = len(image_files)
-                image_files = [
-                    img
-                    for img in image_files
-                    if img.name.replace(".nii.gz", "").strip() not in existing_subjects
-                ]
-                print(
-                    f"Filtered: {original_count} → {len(image_files)} subjects remaining (mixed mode)"
-                )
-                if len(image_files) == 0:
-                    print("✅ All subjects already processed!")
-                    return
-    elif already_processed:
+    # Subjects already in the file are not processed again (in mixed mode a subject counts as
+    # done once any of its planes is written). Stale sources and subjects no longer in the split
+    # are cleaned up below, before deciding whether anything is left to do.
+    if already_processed:
         original_count = len(image_files)
         image_files = [
             img
@@ -751,11 +805,7 @@ def create_hdf5_dataset(
             if img.name.replace(".nii.gz", "").strip() not in already_processed
         ]
         print(f"Filtered: {original_count} → {len(image_files)} subjects remaining")
-        if len(image_files) == 0:
-            print("✅ All subjects already processed!")
-            return
 
-    total_subjects = len(image_files)
     num_samples_written = 0
 
     # Use safe file opening with retry logic
@@ -765,7 +815,7 @@ def create_hdf5_dataset(
             for key, value in preprocess_params.items():
                 preprocess_metadata.attrs[key] = value
             preprocess_metadata.attrs["created_with_conform"] = True
-            preprocess_metadata.attrs["version"] = "1.0"
+            preprocess_metadata.attrs["version"] = HDF5_FORMAT_VERSION
             preprocess_metadata.attrs["plane_mode"] = plane  # Store plane mode
             print("✓ Saved preprocessing metadata")
 
@@ -775,14 +825,15 @@ def create_hdf5_dataset(
             initial_label_weight_shape = (0, target_size, target_size)
             initial_zoom_shape = (0, 2)
 
+            label_dtype = np.uint8 if (num_classes or 0) <= 256 else np.int16
             images_ds = _create_resizable_dataset(
-                grp, "orig_dataset", np.float32, initial_img_shape
+                grp, "orig_dataset", np.uint8, initial_img_shape
             )
             labels_ds = _create_resizable_dataset(
-                grp, "aseg_dataset", np.int32, initial_label_weight_shape
+                grp, "aseg_dataset", label_dtype, initial_label_weight_shape
             )
             weights_ds = _create_resizable_dataset(
-                grp, "weight_dataset", np.float32, initial_label_weight_shape
+                grp, "weight_dataset", np.float16, initial_label_weight_shape
             )
             zooms_ds = _create_resizable_dataset(
                 grp, "zoom_dataset", np.float32, initial_zoom_shape
@@ -807,11 +858,17 @@ def create_hdf5_dataset(
 
         datasets = (images_ds, labels_ds, weights_ds, zooms_ds, subjects_ds)
 
-        # Delete samples not in subject_filter if filter is provided and file exists
-        if file_mode == "a" and subject_filter is not None and images_ds.shape[0] > 0:
-            num_deleted = _delete_samples_not_in_filter(datasets, subject_filter)
-            if num_deleted > 0:
-                print(f"✓ Cleaned up {num_deleted} samples not in subject_filter")
+        # Source files of each subject (path, size, mtime of image and label). On resume,
+        # subjects whose sources changed are removed and processed again, so an HDF5 never
+        # mixes slices from an old and a new label/image version.
+        sources = json.loads(grp.attrs.get("sources", "{}"))
+        image_files = _drop_stale_and_filtered(datasets, grp, sources, all_image_files,
+                                               image_files, label_dir, subject_filter)
+        if not image_files:
+            print("✅ All subjects already processed!" if file_mode == "a"
+                  else "⚠️  No subjects to process")
+            return
+        total_subjects = len(image_files)
 
         # Build process args: for mixed mode, process each subject for all planes
         process_args = []
@@ -869,6 +926,9 @@ def create_hdf5_dataset(
                                 datasets, result, subject_name
                             )
                             subjects_processed_set.add(subject_name)
+                            sources[subject_name] = _source_signature(
+                                image_dir / f"{subject_name}.nii.gz", label_dir)
+                            grp.attrs["sources"] = json.dumps(sources)
                             if len(subjects_processed_set) % 10 == 0:
                                 check_memory_and_warn()
                 finally:
@@ -906,6 +966,9 @@ def create_hdf5_dataset(
                             datasets, result, subject_name
                         )
                         subjects_processed_set.add(subject_name)
+                        sources[subject_name] = _source_signature(
+                            image_dir / f"{subject_name}.nii.gz", label_dir)
+                        grp.attrs["sources"] = json.dumps(sources)
                         if len(subjects_processed_set) % 10 == 0:
                             check_memory_and_warn()
         except KeyboardInterrupt:
@@ -1142,11 +1205,18 @@ def main():
     )
 
     split_json = data_dir / "data_split.json"
-    subject_filter = None
-    if split_json.exists():
-        with open(split_json) as f:
-            split = json.load(f)
-            subject_filter = set(split[args.split_type])
+    if not split_json.exists():
+        # Without a split, train and val HDF5 would both contain every subject (leakage).
+        raise SystemExit(
+            f"ERROR: {split_json} not found. Create it first (step1_split_data.py, or "
+            f"monkey_unet_prep/5_balance_sites.py), so train and val subjects differ."
+        )
+    with open(split_json) as f:
+        split = json.load(f)
+    subject_filter = set(split[args.split_type])
+    overlap = set(split.get("train", [])) & set(split.get("val", []))
+    if overlap:
+        raise SystemExit(f"ERROR: {len(overlap)} subjects are in both train and val: {sorted(overlap)[:5]}")
 
     print("\nConfiguration:")
     print(

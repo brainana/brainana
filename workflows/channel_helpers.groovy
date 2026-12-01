@@ -79,6 +79,23 @@ def matchSessions = { ses1, ses2 ->
 }
 
 /**
+ * Anatomical BIDS suffix of a naming template: 'T1w' or 'T2w' when the basename's last
+ * '_' token (extension stripped) is one, else null. Only the suffix token decides, so
+ * '_desc-T1wT2wCombined_', 'acq-T2w', '_space-T1w_..._bold' and '_from-T1w_to-*_xfm'
+ * names, and a 'T1w' in a directory component, never match.
+ *
+ * @param bids_name BIDS naming template string (may be an absolute path)
+ * @return 'T1w', 'T2w' or null
+ */
+def bidsAnatSuffix = { bids_name ->
+    def base = new File(bids_name.toString()).name
+    def stem = base.replaceAll(/\.nii\.gz$/, '').replaceAll(/\.nii$/, '')
+    def tokens = stem.tokenize('_')
+    def last = tokens ? tokens[-1] : null
+    (last == 'T1w' || last == 'T2w') ? last : null
+}
+
+/**
  * Filter predicate for T1w files: the basename's BIDS suffix is T1w.
  *
  * Matches the suffix token rather than searching for 'T1w' anywhere in the string,
@@ -98,10 +115,21 @@ def matchSessions = { ses1, ses2 ->
  * @return true if the file's BIDS suffix is T1w, false otherwise
  */
 def isT1wFile = { sub, ses, file, bids_name ->
-    def base = new File(bids_name.toString()).name
-    def stem = base.replaceAll(/\.nii\.gz$/, '').replaceAll(/\.nii$/, '')
-    def tokens = stem.tokenize('_')
-    tokens && tokens[-1] == 'T1w'
+    bidsAnatSuffix(bids_name) == 'T1w'
+}
+
+/**
+ * Filter predicate for a primary anatomical: the basename's BIDS suffix is T1w or T2w.
+ *
+ * The anatomical chain's outputs are the T1w of a subject that has one, else the
+ * T2w of a T2w-only subject (anat.primary_modality: auto). Secondary T2w never reach
+ * that chain's channels, so a T2w suffix there is a primary one. Same suffix-token
+ * rule as isT1wFile (so T1wT2wCombined, space-T1w_*_bold and xfm names never match).
+ *
+ * @return true if the file's BIDS suffix is T1w or T2w, false otherwise
+ */
+def isPrimaryAnatFile = { sub, ses, file, bids_name ->
+    bidsAnatSuffix(bids_name) != null
 }
 
 /**
@@ -476,7 +504,9 @@ def performFuncAnatomicalSelection = { func_after_coreg, anat_after_bias_brain, 
 return [
     getSingleFilePath: getSingleFilePath,
     normalizeBidsNiftiTemplate: normalizeBidsNiftiTemplate,
+    bidsAnatSuffix: bidsAnatSuffix,
     isT1wFile: isT1wFile,
+    isPrimaryAnatFile: isPrimaryAnatFile,
     passThroughAnat: passThroughAnat,
     passThroughFunc: passThroughFunc,
     findUnmatchedFunc: findUnmatchedFunc,

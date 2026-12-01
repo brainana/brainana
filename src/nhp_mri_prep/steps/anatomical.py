@@ -118,15 +118,11 @@ def anat_synthesis(
             },
         )
 
-    # Determine modality from first file
-    from ..utils.bids import parse_bids_entities, get_filename_stem
+    # Determine modality from the first file's BIDS suffix
+    from ..utils.bids import parse_bids_entities
+    from ..utils.nextflow import detect_modality
 
-    first_stem = get_filename_stem(anat_files[0])
-    modality = "T1w"  # default
-    if "_T2w" in first_stem or first_stem.endswith("_T2w"):
-        modality = "T2w"
-    elif "_T1w" in first_stem or first_stem.endswith("_T1w"):
-        modality = "T1w"
+    modality = detect_modality(anat_files[0])
 
     logger.info(f"Step: synthesizing {len(anat_files)} {modality} runs")
 
@@ -198,6 +194,11 @@ def anat_conform(input: StepInput, template_file: Path) -> StepOutput:
         "anat", {}
     ).get("conform", {}).get("rigid_method", "flirt")
 
+    # Image contrast picks the conform skull-strip model (T1w / T2w)
+    from ..utils.nextflow import detect_modality
+
+    contrast = (input.metadata or {}).get("contrast") or detect_modality(input.input_file)
+
     # Call operation
     result = conform_to_template(
         imagef=str(input.input_file),
@@ -212,6 +213,7 @@ def anat_conform(input: StepInput, template_file: Path) -> StepOutput:
         # Anatomical only: also emit the conform on a grid large enough to keep every
         # scanner-space voxel (recording chamber, head-post, neck). Leaf output.
         emit_full_fov=True,
+        contrast=contrast,
     )
 
     output_file = (
@@ -331,6 +333,11 @@ def anat_skullstripping(input: StepInput) -> StepOutput:
             metadata={"step": "skullstripping", "skipped": True},
         )
 
+    # Image contrast picks the CNN model (T1w / T2w): from the caller, else the file name
+    from ..utils.nextflow import detect_modality
+
+    contrast = (input.metadata or {}).get("contrast") or detect_modality(input.input_file)
+
     # Call operation
     result = apply_segmentation(
         imagef=str(input.input_file),
@@ -339,6 +346,7 @@ def anat_skullstripping(input: StepInput) -> StepOutput:
         output_name=input.output_name or "anat_brain.nii.gz",
         config=input.config,
         logger=logger,
+        contrast=contrast,
     )
 
     output_file = Path(result["imagef_skullstripped"])
@@ -530,7 +538,8 @@ def _backprojection_space_label(bids_name: str) -> str:
 
     Atlas output names carry exactly one ``space`` entity, and ``get_bids_prefix``
     drops ``space`` from the stem -- so the frame has to be recovered here. A
-    session's atlases land on its own conformed T1w grid, hence ``space-T1w``. The
+    session's atlases land on its own conformed anatomical grid, hence ``space-T1w``
+    (``space-T2w`` for a T2w-only subject, whose anatomical is its T2w). The
     longitudinal base arrives as ``sub-X_space-base_T1w`` and its atlases are on
     the base's grid, which is not any session's; stamping ``space-T1w`` on them
     would name two different grids identically.
@@ -541,8 +550,10 @@ def _backprojection_space_label(bids_name: str) -> str:
     and the label has to keep matching the ``atlas_space-fsnative/`` directory it
     lands in, which is what brainana-viewer resolves against.
     """
+    from ..utils.nextflow import detect_modality
+
     source_space = parse_bids_entities(Path(str(bids_name)).name).get("space")
-    return "base" if source_space == "base" else "T1w"
+    return "base" if source_space == "base" else detect_modality(Path(str(bids_name)).name)
 
 
 def anat_backproject_atlases(

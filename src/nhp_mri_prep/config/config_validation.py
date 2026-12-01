@@ -24,6 +24,15 @@ logger = logging.getLogger(__name__)
 # "session_longitudinal" shipped with no <option> in the generator.
 VALID_SYNTHESIS_LEVELS = ("subject", "session", "session_longitudinal")
 
+# anat.primary_modality: "auto" lets a subject with no T1w run the anatomical chain
+# from its T2w; "t1w" keeps T2w secondary (registered to a T1w) only.
+VALID_PRIMARY_MODALITIES = ("auto", "t1w")
+
+# anat.skullstripping_segmentation.fastSurferCNN.model: "auto" = the image's contrast; a
+# named model applies only to images of its contrast (resolve_seg_model).
+# Mirrors fastsurfer_nn.inference.segmentation.SEG_MODELS (not imported: torch).
+VALID_SEG_MODELS = ("auto", "T1w", "T2w")
+
 
 def validate_config(config: Dict[str, Any]) -> Dict[str, Any]:
     """Validate and normalize configuration.
@@ -157,6 +166,17 @@ def validate_anat_config(config: Dict[str, Any]) -> None:
                     "conform is what puts them there; without it the base build "
                     "will abort unless the sessions were acquired identically."
                 )
+
+
+    if "primary_modality" in config:
+        value = config["primary_modality"]
+        if value not in VALID_PRIMARY_MODALITIES:
+            raise ValueError(
+                f"Configuration error in anat: "
+                f"primary_modality must be one of "
+                f"{', '.join(repr(v) for v in VALID_PRIMARY_MODALITIES)}, got {value!r}. "
+                f"Please fix this in your configuration file."
+            )
 
 
 def validate_slice_timing_config(config: Dict[str, Any]) -> None:
@@ -380,6 +400,14 @@ def validate_skullstripping_config(config: Dict[str, Any]) -> None:
                 f"Please fix this in your configuration file."
             )
 
+        if "model" in fscnn_cfg and fscnn_cfg.get("model") not in VALID_SEG_MODELS:
+            raise ValueError(
+                f"Configuration error in skullstripping.fastSurferCNN: "
+                f"model must be one of {', '.join(repr(v) for v in VALID_SEG_MODELS)}, "
+                f"got: {fscnn_cfg.get('model')!r}. "
+                f"Please fix this in your configuration file."
+            )
+
         # fix_V1_WM: bool or "auto" (on only when the template surface prior is off)
         if "fix_V1_WM" in fscnn_cfg:
             value = fscnn_cfg.get("fix_V1_WM")
@@ -463,6 +491,15 @@ def validate_skullstripping_config(config: Dict[str, Any]) -> None:
                         f"{key} must be {kind}, got: {value}. "
                         f"Please fix this in your configuration file."
                     )
+            value = n4_cfg.get("min_label_ratio")
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0
+            ):
+                raise ValueError(
+                    f"Configuration error in skullstripping.fastSurferCNN.pre_inference_n4: "
+                    f"min_label_ratio must be a positive number or null, got: {value}. "
+                    f"Please fix this in your configuration file."
+                )
 
         prior_cfg = fscnn_cfg.get("template_prior")
         if prior_cfg is not None:

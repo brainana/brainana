@@ -16,20 +16,15 @@ nextflow.enable.dsl=2
 include { ANAT_SYNTHESIS } from '../modules/anatomical.nf'
 include { ANAT_SYNTHESIS as ANAT_SYNTHESIS_T2W } from '../modules/anatomical.nf'
 include { ANAT_CONFORM } from '../modules/anatomical.nf'
-include { ANAT_CONFORM as ANAT_CONFORM_T2W } from '../modules/anatomical.nf'
 include { ANAT_BIAS_CORRECTION } from '../modules/anatomical.nf'
 include { ANAT_BIAS_CORRECTION as ANAT_BIAS_CORRECTION_T2W } from '../modules/anatomical.nf'
 include { ANAT_SKULLSTRIPPING } from '../modules/anatomical.nf'
-include { ANAT_SKULLSTRIPPING as ANAT_SKULLSTRIPPING_T2W } from '../modules/anatomical.nf'
 include { ANAT_REGISTRATION } from '../modules/anatomical.nf'
-include { ANAT_REGISTRATION as ANAT_REGISTRATION_T2W } from '../modules/anatomical.nf'
 include { ANAT_T2W_TO_T1W_REGISTRATION } from '../modules/anatomical.nf'
 include { ANAT_CONFORM_PASSTHROUGH } from '../modules/anatomical.nf'
-include { ANAT_CONFORM_PASSTHROUGH as ANAT_CONFORM_PASSTHROUGH_T2W } from '../modules/anatomical.nf'
 include { ANAT_BIAS_CORRECTION_PASSTHROUGH } from '../modules/anatomical.nf'
 include { ANAT_BIAS_CORRECTION_PASSTHROUGH as ANAT_BIAS_CORRECTION_PASSTHROUGH_T2W } from '../modules/anatomical.nf'
 include { ANAT_REGISTRATION_PASSTHROUGH } from '../modules/anatomical.nf'
-include { ANAT_REGISTRATION_PASSTHROUGH as ANAT_REGISTRATION_PASSTHROUGH_T2W } from '../modules/anatomical.nf'
 include { ANAT_APPLY_CONFORM } from '../modules/anatomical.nf'
 include { ANAT_APPLY_TRANSFORMATION } from '../modules/anatomical.nf'
 include { ANAT_APPLY_TRANSFORM_MASK } from '../modules/anatomical.nf'
@@ -137,7 +132,8 @@ workflow ANAT_WF {
     // PARSE ANATOMICAL JOBS
     // ============================================
     // Load pre-discovered job lists from discovery script
-    // Channel structure: [sub, ses, file_objects, needs_synth, suffix, needs_t1w_reg]
+    // Channel structure: [sub, ses, file_objects, suffix, anat_role]
+    // anat_role (discovery): "primary" = T1w, or the T2w of a T2w-only subject; "secondary" = T2w registered to a T1w
     def anat_jobs_file = file("${params.output_dir}/nextflow_reports/anatomical_jobs.json")
     
     if (!new File(anat_jobs_file.toString()).exists()) {
@@ -150,17 +146,16 @@ workflow ANAT_WF {
         .map { job ->
             def sub = job.subject_id.toString()
             def ses = job.session_id ? job.session_id.toString() : null
-            def needs_synth = job.needs_synthesis ?: false
             def file_paths_raw = job.file_paths ?: [job.file_path]
             def file_paths_list = file_paths_raw instanceof List ? file_paths_raw : [file_paths_raw]
             def file_objects = file_paths_list.collect { path_val ->
                 file(path_val as String)
             }
             def suffix = job.suffix.toString()
-            def needs_t1w_reg = job.needs_t1w_registration ?: false
-            def synthesis_type = job.synthesis_type ?: null
+            // Missing (older jobs JSON): a T2w stays secondary; T1w is routed by suffix
+            def anat_role = job.anat_role ?: null
             
-            [sub, ses, file_objects, needs_synth, suffix, needs_t1w_reg, synthesis_type]
+            [sub, ses, file_objects, suffix, anat_role]
         }
         .set { anat_jobs_ch }
     
@@ -182,20 +177,21 @@ workflow ANAT_WF {
     // ============================================
     // BRANCH JOBS BY TYPE
     // ============================================
-    // T1w vs T2w only. All jobs run through ANAT_SYNTHESIS / ANAT_SYNTHESIS_T2W so Python
+    // Primary (T1w, or T2w-only subject's T2w: outputs named T2w/space-T2w) vs secondary T2w.
+    // All jobs run through ANAT_SYNTHESIS / ANAT_SYNTHESIS_T2W so Python
     // can passthrough single files (n<=1) while applying consistent space-scanner naming.
     // needs_synthesis on the job record is metadata only for reporting.
-    // Input: anat_jobs_ch: [sub, ses, file_objects, needs_synth, suffix, needs_t1w_reg, synthesis_type]
+    // Input: anat_jobs_ch (structure above)
     // ============================================
     anat_jobs_ch.branch {
-        t1w: it[4] == "T1w"
-        t2w: it[4] == "T2w"
+        t1w: it[3] == "T1w" || (it[3] == "T2w" && it[4] == "primary")
+        t2w: it[3] == "T2w"
     }.set { anat_branched }
     
     // ============================================
-    // ALL T1W JOBS → ANAT_SYNTHESIS
+    // ALL PRIMARY JOBS → ANAT_SYNTHESIS
     // ============================================
-    // Input: anat_branched.t1w: [sub, ses, file_objects, needs_synth, suffix, needs_t1w_reg, synthesis_type]
+    // Input: anat_branched.t1w: [sub, ses, file_objects, ...]
     // Output: anat_input_ch: [sub, ses, anat_file, bids_name]
     // ============================================
     def anat_t1w_input = anat_branched.t1w
@@ -216,27 +212,16 @@ workflow ANAT_WF {
     // ============================================
     // ALL T2W JOBS → ANAT_SYNTHESIS_T2W
     // ============================================
-    // Fork t2w branch (single consumer per channel): process inputs + needs_t1w_reg for downstream join.
-    // Output: anat_t2w_all_jobs: [sub, ses, anat_file, bids_name, needs_t1w_reg]
+    // Output: anat_t2w_all_jobs: [sub, ses, anat_file, bids_name]
     // ============================================
-    anat_branched.t2w.multiMap { item ->
-        def sub = item[0]
-        def ses = item[1]
-        def file_objects = item[2]
-        def needs_t1w_reg = item[5]
-        for_synthesis: [sub, ses, file_objects]
-        needs_t1w_reg_lookup: [sub, ses, needs_t1w_reg]
-    }.set { t2w_synthesis_fork }
+    def anat_t2w_input = anat_branched.t2w
+        .map { item -> [item[0], item[1], item[2]] }
     
-    ANAT_SYNTHESIS_T2W(t2w_synthesis_fork.for_synthesis, config_file)
+    ANAT_SYNTHESIS_T2W(anat_t2w_input, config_file)
     def anat_t2w_all_jobs = ANAT_SYNTHESIS_T2W.out.synthesized
         .map { sub, ses, anat_file, bids_name_file ->
             def bids_name = bids_name_file.text.trim()
             [sub, ses, anat_file, bids_name]
-        }
-        .join(t2w_synthesis_fork.needs_t1w_reg_lookup, by: [0, 1])
-        .map { sub, ses, anat_file, bids_name, needs_t1w_reg ->
-            [sub, ses, anat_file, bids_name, needs_t1w_reg]
         }
     
     // ============================================
@@ -474,7 +459,7 @@ workflow ANAT_WF {
             [sub, ses, anat_file, brain_file, anat_bids]
         }
     
-    ANAT_PUBLISH_PHASE1(phase1_publish_input, config_file)
+    ANAT_PUBLISH_PHASE1(phase1_publish_input, config_file, 'primary')
     
     // ============================================
     // REGISTRATION
@@ -521,6 +506,7 @@ workflow ANAT_WF {
     // Transform brain mask to template space using registration transform
     // Input: anat_skull_mask: [sub, ses, brain_mask] (in conformed space)
     //        anat_reg_transforms: [sub, ses, bids_name, forward_xfm, inverse_xfm]
+    //        (bids_name picks the template contrast for the mask's TemplateSource)
     //        anat_reg_reference: [sub, ses, reference_file]
     // Output: anat_skull_mask_registered: [sub, ses, transformed_mask] (in template space)
     // ============================================
@@ -528,10 +514,10 @@ workflow ANAT_WF {
     if (registration_enabled && anat_skullstripping_enabled) {
         // Join mask with registration transform and reference
         def mask_transform_input = anat_skull_mask
-            .join(anat_reg_transforms.map { sub, ses, bids_name, forward_xfm, inverse_xfm -> [sub, ses, forward_xfm] }, by: [0, 1])
+            .join(anat_reg_transforms.map { sub, ses, bids_name, forward_xfm, inverse_xfm -> [sub, ses, forward_xfm, bids_name] }, by: [0, 1])
             .join(anat_reg_reference, by: [0, 1])
-            .map { sub, ses, mask_file, forward_xfm, reference ->
-                [sub, ses, mask_file, forward_xfm, reference]
+            .map { sub, ses, mask_file, forward_xfm, bids_name, reference ->
+                [sub, ses, mask_file, forward_xfm, reference, bids_name]
             }
         
         ANAT_APPLY_TRANSFORM_MASK(mask_transform_input, config_file)
@@ -557,7 +543,8 @@ workflow ANAT_WF {
         def backproject_input = anat_reg_transforms
             .join(anat_after_bias_by_bids, by: [0, 1, 2])
             .map { sub, ses, bids_name, forward_xfm, inverse_xfm, t1w_ref ->
-                [sub, ses, bids_name, inverse_xfm, t1w_ref]
+                // anat_space names the publish dir (atlas_space-T1w, or -T2w for a T2w-only subject)
+                [sub, ses, bids_name, inverse_xfm, t1w_ref, channelHelpers.bidsAnatSuffix(bids_name) ?: 'T1w']
             }
         ANAT_BACKPROJECT_ATLASES_TO_T1W(backproject_input, config_file)
         anat_backproject_atlases_out = ANAT_BACKPROJECT_ATLASES_TO_T1W.out.output
@@ -681,26 +668,14 @@ workflow ANAT_WF {
     // T2W PROCESSING
     // ============================================
     // All T2w already passed through ANAT_SYNTHESIS_T2W (see anat_t2w_all_jobs above).
-    // Flow: T2w→T1w registration → apply conform → bias correction → apply registration
-    //       OR: STOP after anatomical selection (for T2w without T1w)
+    // Secondary T2w only. Flow: T2w→T1w registration → apply conform → bias correction → apply registration
     // ============================================
-    // Step 1: Use T2w synthesis output directly
-    // Input: anat_t2w_all_jobs: [sub, ses, anat_file, bids_name, needs_t1w_reg]
-    // Output: t2w_preselection: [sub, ses, anat_file, bids_name, needs_t1w_reg]
-    def t2w_preselection = anat_t2w_all_jobs
-    
-    // Step 3: Perform anatomical selection for ALL T2w files
-    // Note: Bias correction is skipped for T2w - T2w proceeds directly from synthesis to anatomical selection
-    // Use T1w before conform (anat_preconform) for T2w→T1w registration
-    // This ensures both T2w and T1w are in their native space before registration
-    // Note: anat_preconform is the full head version (_T1w), not the brain version (_T1w_brain)
-    // Check for T1w matches for all T2w files
+    // Anatomical selection on the T2w synthesis output (anat_t2w_all_jobs: [sub, ses, anat_file, bids_name]).
+    // T1w before conform (anat_preconform, full head) so both
+    // are in native space for T2w→T1w registration
     // Priority: 1) Subject-level T1w (ses="", HIGHEST PRIORITY), 2) Same session T1w, 3) Cross-session T1w, 4) No T1w (stop processing)
     // Output: [sub, ses, t2w_file, t2w_bids_name, t1w_file, anat_ses]
-    def t2w_all_preselection = t2w_preselection
-        .map { sub, ses, anat_file, bids_name, needs_t1w_reg ->
-            [sub, ses, anat_file, bids_name]
-        }
+    def t2w_all_preselection = anat_t2w_all_jobs
     
     def findUnmatchedT2w = channelHelpers.findUnmatchedT2w
     def t2w_anat_selection_raw = channelHelpers.performT2wAnatomicalSelection(
@@ -742,14 +717,6 @@ workflow ANAT_WF {
         }
         .set { t2w_reg_multi }
     
-    // // debug print
-    // t2w_reg_multi.combined.view() {
-    //     println "|| t2w_reg_multi.combined ||: ${it}"
-    // }
-    // t2w_reg_multi.reference.view() {
-    //     println "|| t2w_reg_multi.reference ||: ${it}"
-    // }
-    
     ANAT_T2W_TO_T1W_REGISTRATION(t2w_reg_multi.combined, t2w_reg_multi.reference, config_file)
     def t2w_after_reg_to_t1w = ANAT_T2W_TO_T1W_REGISTRATION.out.output
         .join(t2w_branched_by_t1w.with_t1w
@@ -762,11 +729,15 @@ workflow ANAT_WF {
     // Path 2: T2w without T1w - stop after anatomical selection
     // Input: t2w_branched_by_t1w.without_t1w: [sub, ses, t2w_file, t2w_bids_name, t1w_file, anat_ses]
     // Output: t2w_without_t1w_final: [sub, ses, t2w_file, t2w_bids_name]
-    // (No further processing - stops here)
+    // Mostly anat.primary_modality: t1w ("auto" sends a T2w-only subject's T2w down the
+    // primary chain); also any T2w whose subject's T1w produced no usable output.
     def t2w_without_t1w_final = t2w_branched_by_t1w.without_t1w
         .map { sub, ses, t2w_file, t2w_bids_name, t1w_file, anat_ses ->
             [sub, ses, t2w_file, t2w_bids_name]
         }
+    t2w_without_t1w_final.subscribe { sub, ses, f, b ->
+        log.warn "sub-${sub}${ses ? "_ses-${ses}" : ''}: T2w not processed, no T1w output available for this subject"
+    }
     
     // ============================================
     // Apply T1w's conform transform to T2w
@@ -919,7 +890,7 @@ workflow ANAT_WF {
                 [sub, ses, t2w_file, brain_file, t2w_bids]
             }
         
-        ANAT_PUBLISH_T2W(t2w_publish_input, config_file)
+        ANAT_PUBLISH_T2W(t2w_publish_input, config_file, 'secondary')
     } else {
         // Bias correction disabled - pass through
         // Create copies for registration and QC
@@ -1194,24 +1165,33 @@ workflow ANAT_WF {
     // ============================================
     // SURFACE RECONSTRUCTION
     // ============================================
-    def anat_for_surf_recon = use_t1wt2wcombined ? anat_after_t1wt2wcombined : anat_after_bias
+    // T1w sessions only (surfaces need T1 contrast); a T2w-primary session's other inputs
+    // are dropped too, so SURF_RECON_WF's remainder joins never see a row without anatomy.
+    def surf_recon_enabled_for_emit = paramResolver.getYamlBool("anat.surface_reconstruction.enabled")
+    if (surf_recon_enabled_for_emit && anat_skullstripping_enabled) {
+        anat_after_bias
+            .filter { sub, ses, anat_file, bids_name -> !isT1wFile(sub, ses, anat_file, bids_name) }
+            .subscribe { sub, ses, anat_file, bids_name ->
+                log.info "Surface reconstruction: skipped sub-${sub}${ses ? "_ses-${ses}" : ''} " +
+                    "(no T1w: anatomy was processed from the T2w, and surfaces need a T1w)"
+            }
+    }
+    def anat_for_surf_recon = (use_t1wt2wcombined ? anat_after_t1wt2wcombined : anat_after_bias)
+        .filter(isT1wFile)
+    def surf_t1w_keys = anat_for_surf_recon.map { sub, ses, anat_file, bids_name -> [sub, ses] }.unique()
     // Subject-to-template transform, reused by the template surface prior when the
     // registration targeted NMT2Sym. [sub, ses, bids_name, fwd, inv] -> [sub, ses, fwd]
     def anat_template_xfm = anat_reg_transforms.map { sub, ses, bids_name, fwd, inv -> [sub, ses, fwd] }
-    SURF_RECON_WF(anat_for_surf_recon, anat_skull_seg, anat_skull_mask, anat_arm6_atlas, anat_template_xfm)
+    SURF_RECON_WF(
+        anat_for_surf_recon,
+        anat_skull_seg.join(surf_t1w_keys, by: [0, 1]),
+        anat_skull_mask.join(surf_t1w_keys, by: [0, 1]),
+        anat_arm6_atlas.join(surf_t1w_keys, by: [0, 1]),
+        anat_template_xfm.join(surf_t1w_keys, by: [0, 1])
+    )
 
-    // Note on the longitudinal stream (anat.synthesis_level: session_longitudinal):
-    // SURF_RECON_WF also emits surf_base_dir_ch / surf_long_subject_dir_ch, and
-    // those are deliberately NOT consumed here. Functional and atlas consumers
-    // must keep seeing the cross-sectional trees: a _long tree's orig.mgz is in
-    // base space, while project_tsnr_to_surface uses `mri_vol2surf --regheader`
-    // and ANAT_PROJECT_ATLASES_TO_SURFACE feeds session-space atlases -- both
-    // assume header agreement with the session's own volumes, so pointing them
-    // at longitudinal surfaces would misregister by the timepoint-to-base
-    // transform. The longitudinal outputs are consumed only inside
-    // SURF_RECON_WF (for QC), which is also why main.nf needs no change.
-    def surf_recon_enabled_for_emit = paramResolver.getYamlBool("anat.surface_reconstruction.enabled")
-    
+    // SURF_RECON_WF's longitudinal outputs (surf_base_dir_ch, surf_long_subject_dir_ch) are
+    // deliberately NOT consumed here: _long trees are in base space (see surfrecon_workflow.nf).
     // No `def`: must be workflow-scoped so emit
     surf_actual_subject_id = (surf_recon_enabled_for_emit && anat_skullstripping_enabled)
         ? SURF_RECON_WF.out.surf_actual_subject_id_ch

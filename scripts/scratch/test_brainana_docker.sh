@@ -1,5 +1,5 @@
 fs_license=/mnt/DataDrive3/xliu/prep_test/freesurfer_license.txt
-version=3.3.0
+version=4.0.0
 
 custom_template_f=''
 config_f=''

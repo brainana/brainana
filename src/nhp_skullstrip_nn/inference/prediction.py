@@ -754,6 +754,7 @@ def skullstripping(
     device_id: Union[int, str] = "auto",
     logger: Optional[logging.Logger] = None,
     config: Optional[Dict[str, Any]] = None,
+    contrast: str = "T1w",
 ) -> Dict[str, str]:
     """
     Perform skullstripping using nhp_skullstrip_nn UNet model.
@@ -768,6 +769,8 @@ def skullstripping(
         device_id: GPU device to use ('auto', -1 for CPU, or specific GPU index)
         logger: Logger instance (optional)
         config: Model configuration (optional)
+        contrast: Anatomical contrast ('T1w' or 'T2w'), picks the anat model;
+            ignored for func
 
     Returns:
         Dictionary with output file paths:
@@ -798,12 +801,18 @@ def skullstripping(
         logger.error(f"Invalid modality: {modal}. Must be 'anat' or 'func'")
         raise ValueError(f"Invalid modality: {modal}. Must be 'anat' or 'func'")
 
-    # Determine model path based on modality
+    # Determine model path based on modality; a non-T1w anat contrast has its own model
     model_mapping = {"anat": "T1w_brainmask.pth", "func": "EPI_brainmask.pth"}
+    anat_contrast_models = {"T1w": model_mapping["anat"], "T2w": "T2w_brainmask.pth"}
+    if modal == "anat" and contrast not in anat_contrast_models:
+        raise ValueError(
+            f"Invalid contrast: {contrast}. Must be one of {', '.join(anat_contrast_models)}"
+        )
+    model_name = anat_contrast_models[contrast] if modal == "anat" else model_mapping[modal]
 
     # Construct relative path from script location to pretrained_model directory
     current_dir = Path(__file__).parent
-    model_path = current_dir.parent / "pretrained_model" / model_mapping[modal]
+    model_path = current_dir.parent / "pretrained_model" / model_name
 
     # Validate that the model file exists
     if not model_path.exists():

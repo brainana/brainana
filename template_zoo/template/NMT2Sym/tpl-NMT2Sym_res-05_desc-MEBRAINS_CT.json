@@ -1,0 +1,8 @@
+{
+  "Description": "MEBRAINS CT in NMT2Sym space. NOT part of NMT v2 (NMT v2 has no CT): the CT of the MEBRAINS template, brought to NMT2Sym as a skull reference.",
+  "Method": "MEBRAINS CT warped to NMT2Sym with a MEBRAINS->NMT2Sym registration.",
+  "Grid": "168x196x140 at 0.5 mm: a larger field of view than tpl-NMT2Sym_res-05_T1w (128x156x100), so the whole skull is covered. Not voxel-aligned with the T1w template; resample before voxelwise use.",
+  "IntensityScale": "float32",
+  "Date": "2026-11-30",
+  "Extent": "whole head"
+}
