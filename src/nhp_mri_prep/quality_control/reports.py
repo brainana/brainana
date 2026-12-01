@@ -1226,18 +1226,26 @@ class HtmlGenerator:
         """Build anatomical preprocessing paragraphs dynamically from config.
 
         ``t2w_primary``: the subject has no T1w, so its T2w ran the anatomical pipeline
-        in place of one (anat.primary_modality: auto).
+        in place of one (anat.primary_modality: auto). The first paragraph then describes
+        the T2w and there is no second one.
 
         Returns:
-            (t1w_text, t2w_text): t2w_text is None when has_t2w is False.
+            (primary_text, t2w_text): t2w_text is None when has_t2w is False or
+            t2w_primary is True.
         """
-        # --- T1w paragraph ---
+        # --- Primary anatomical paragraph (T1w, or the T2w of a T2w-only subject) ---
+        mod = "T2w" if t2w_primary else "T1w"
         t1w = [
-            "T1w images were preprocessed as follows. "
-            "When multiple T1w images existed per session or subject, a single synthesized T1w was "
-            "created by rigid coregistration to the first image using ANTs "
+            f"{mod} images were preprocessed as follows. "
+            f"When multiple {mod} images existed per session or subject, a single synthesized "
+            f"{mod} was created by rigid coregistration to the first image using ANTs "
             "(Avants et al., 2008) and averaging in reference space."
         ]
+        if t2w_primary:
+            t1w.append(
+                "No T1w was available for this subject, so the T2w was processed in its "
+                "place; its outputs are in T2w space (space-T2w)."
+            )
 
         skull_enabled = bool(
             get_nested_config_value(
@@ -1247,19 +1255,19 @@ class HtmlGenerator:
 
         if get_nested_config_value(config, "anat.conform.enabled", True):
             t1w.append(
-                HtmlGenerator._conform_sentence("T1w", "template space", skull_enabled)
+                HtmlGenerator._conform_sentence(mod, "template space", skull_enabled)
             )
 
         if skull_enabled:
             t1w.append(
                 "Brain tissue segmentation and brain mask generation were performed using a "
-                "CNN fine-tuned from FastSurfer one (Henschel et al., 2020) "
+                f"{'T2w ' if t2w_primary else ''}CNN fine-tuned from FastSurfer one (Henschel et al., 2020) "
                 "and trained on macaque brain atlases (CHARM/SARM level 2; Jung et al., 2021)."
             )
 
         if get_nested_config_value(config, "anat.bias_correction.enabled", True):
             t1w.append(
-                "The T1w was corrected for intensity non-uniformity with "
+                f"The {mod} was corrected for intensity non-uniformity with "
                 "N4BiasFieldCorrection (Tustison et al., 2010), "
                 "using the brain mask to restrict the correction."
             )
@@ -1271,8 +1279,9 @@ class HtmlGenerator:
             or "syn"
         ).lower()
         stage = _XFM_STAGE_LABELS.get(xfm_type, xfm_type)
+        reg_target = "the template's T2w image" if t2w_primary else "the template"
         reg_sentence = (
-            f"Volume-based spatial registration to the template was performed through "
+            f"Volume-based spatial registration to {reg_target} was performed through "
             f"{stage} registration with antsRegistration (ANTs; Avants et al., 2008)."
         )
         if xfm_type == "syn":
@@ -1281,6 +1290,10 @@ class HtmlGenerator:
                 "was used when available."
             )
         t1w.append(reg_sentence)
+
+        if t2w_primary:
+            # Surface reconstruction needs a T1w; nothing more to say for this subject.
+            return " ".join(t1w), None
 
         if get_nested_config_value(config, "anat.surface_reconstruction.enabled", True):
             t1w.append(
@@ -1297,22 +1310,6 @@ class HtmlGenerator:
             "As with the T1w, when multiple T2w images existed per session or subject, a single "
             "synthesized T2w was created."
         ]
-
-        if t2w_primary:
-            t2w.append(
-                "No T1w was available for this subject, so the T2w went through the steps "
-                "above in place of a T1w, with T2w-specific skullstripping and segmentation "
-                "models and registration to the template's T2w image; its outputs are in "
-                "T2w space (space-T2w)."
-            )
-            if get_nested_config_value(
-                config, "anat.surface_reconstruction.enabled", True
-            ):
-                t2w.append(
-                    "Cortical surface reconstruction, which requires a T1w, was not "
-                    "performed."
-                )
-            return " ".join(t1w), " ".join(t2w)
 
         t2w.append(
             "The T2w was rigidly coregistered to the T1w space using ANTs (Avants et al., 2008)."
@@ -1436,13 +1433,19 @@ class HtmlGenerator:
             )
             has_t2w = anat_counts.get("t2w", 0) > 0
             has_t1w = anat_counts.get("t1w", 0) > 0
-        # A T2w-only subject: its T2w was the primary anatomical (anat.primary_modality: auto)
-        t2w_primary = (
-            has_t2w
-            and not has_t1w
-            and isinstance(config, dict)
-            and get_nested_config_value(config, "anat.primary_modality", "auto") == "auto"
-        )
+        # A T2w-only subject: its T2w was the primary anatomical (anat.primary_modality:
+        # auto). Discovery's anat_role decides (dataset_context["t2w_primary"]); file
+        # counts are only a fallback when the jobs JSON was not available.
+        t2w_primary = dataset_context.get("t2w_primary")
+        if t2w_primary is None:
+            t2w_primary = (
+                has_t2w
+                and not has_t1w
+                and isinstance(config, dict)
+                and get_nested_config_value(config, "anat.primary_modality", "auto")
+                == "auto"
+            )
+        t2w_primary = bool(t2w_primary)
 
         parts = []
 
@@ -1463,10 +1466,10 @@ class HtmlGenerator:
             t1w_text, t2w_text = HtmlGenerator._build_anat_methods_paragraph(
                 config, has_t2w, t2w_primary
             )
-            if has_t2w:
+            if t2w_text:
                 parts.append('<h4 class="methods-subsubtitle">T1w preprocessing</h4>')
             parts.append(f"<p>{html.escape(t1w_text)}</p>")
-            if has_t2w and t2w_text:
+            if t2w_text:
                 parts.append('<h4 class="methods-subsubtitle">T2w preprocessing</h4>')
                 parts.append(f"<p>{html.escape(t2w_text)}</p>")
 
@@ -1521,6 +1524,22 @@ def _count_anat_inputs_from_jobs(
         elif job.get("file_path"):
             n += 1
     return n
+
+
+def _subject_t2w_is_primary(
+    jobs: List[Dict[str, Any]], subject_id: str
+) -> Optional[bool]:
+    """Whether discovery made this subject's T2w its primary anatomical (``anat_role``).
+
+    None when the subject's jobs carry no ``anat_role`` (jobs JSON from an older
+    discovery), so the caller can fall back to file counts.
+    """
+    sub_jobs = [j for j in jobs if j.get("subject_id") == subject_id]
+    if not any("anat_role" in j for j in sub_jobs):
+        return None
+    return any(
+        j.get("suffix") == "T2w" and j.get("anat_role") == "primary" for j in sub_jobs
+    )
 
 
 def _subject_has_anatomical_job(jobs: List[Dict[str, Any]], subject_id: str) -> bool:
@@ -1612,6 +1631,7 @@ def build_report_data(
         "functional": func_snap,
     }
 
+    t2w_primary_from_jobs: Optional[bool] = None
     nfr = _resolve_nextflow_reports_dir(snapshot_dir, report_path)
     if subject_id and nfr is not None:
         jobs_path = nfr / "anatomical_jobs.json"
@@ -1625,6 +1645,7 @@ def build_report_data(
                 subject_file_counts["t2w"] = _count_anat_inputs_from_jobs(
                     anat_jobs, subject_id, "T2w"
                 )
+                t2w_primary_from_jobs = _subject_t2w_is_primary(anat_jobs, subject_id)
                 logger.info(
                     "QC: using anatomical input counts from discovery for subject %s (%s)",
                     subject_id,
@@ -1662,6 +1683,8 @@ def build_report_data(
     subject_file_counts.setdefault("t2w_processed", anat_proc["t2w"])
     subject_file_counts.setdefault("functional", func_snap)
     merged_context["subject_file_counts"] = subject_file_counts
+    if t2w_primary_from_jobs is not None:
+        merged_context.setdefault("t2w_primary", t2w_primary_from_jobs)
 
     from nhp_mri_prep.version import get_version
 

@@ -118,15 +118,11 @@ def anat_synthesis(
             },
         )
 
-    # Determine modality from first file
-    from ..utils.bids import parse_bids_entities, get_filename_stem
+    # Determine modality from the first file's BIDS suffix
+    from ..utils.bids import parse_bids_entities
+    from ..utils.nextflow import detect_modality
 
-    first_stem = get_filename_stem(anat_files[0])
-    modality = "T1w"  # default
-    if "_T2w" in first_stem or first_stem.endswith("_T2w"):
-        modality = "T2w"
-    elif "_T1w" in first_stem or first_stem.endswith("_T1w"):
-        modality = "T1w"
+    modality = detect_modality(anat_files[0])
 
     logger.info(f"Step: synthesizing {len(anat_files)} {modality} runs")
 

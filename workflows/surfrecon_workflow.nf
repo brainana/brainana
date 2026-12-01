@@ -32,27 +32,18 @@ include { QC_CORTICAL_SURF_AND_MEASURES as QC_CORTICAL_SURF_AND_MEASURES_LONG } 
 // Load parameter resolver and config helpers
 def paramResolver = evaluate(new File("${projectDir}/workflows/param_resolver.groovy").text)
 def configHelpers = evaluate(new File("${projectDir}/workflows/config_helpers.groovy").text)
-def channelHelpers = evaluate(new File("${projectDir}/workflows/channel_helpers.groovy").text)
 
 workflow SURF_RECON_WF {
     take:
-    anat_for_surf_recon_in // [sub, ses, anat_file, bids_name] (T1w, or the T2w of a T2w-only subject)
-    anat_skull_seg_in      // [sub, ses, seg_file]
-    anat_skull_mask_in     // [sub, ses, mask_file]
-    anat_arm6_atlas_in     // [sub, ses, arm6_atlas_file]
-    anat_template_xfm_in   // [sub, ses, subject_to_template_xfm] (anatomical registration's forward transform)
+    // T1w sessions only: ANAT_WF drops T2w-primary sessions (T2w-only subjects) from every
+    // input, and logs them, before calling this workflow.
+    anat_for_surf_recon    // [sub, ses, anat_file, bids_name] (T1w)
+    anat_skull_seg         // [sub, ses, seg_file]
+    anat_skull_mask        // [sub, ses, mask_file]
+    anat_arm6_atlas        // [sub, ses, arm6_atlas_file]
+    anat_template_xfm      // [sub, ses, subject_to_template_xfm] (anatomical registration's forward transform)
 
     main:
-    // T1w sessions only: surfaces assume T1 contrast (white matter brighter than gray), so a
-    // T2w-primary session (T2w-only subject) gets none. Its other inputs are dropped too, so
-    // the remainder joins below never see a row without anatomy.
-    def isT1wFile = channelHelpers.isT1wFile
-    def anat_for_surf_recon = anat_for_surf_recon_in.filter(isT1wFile)
-    def surf_t1w_keys = anat_for_surf_recon.map { sub, ses, anat_file, bids_name -> [sub, ses] }.unique()
-    def anat_skull_seg = anat_skull_seg_in.join(surf_t1w_keys, by: [0, 1])
-    def anat_skull_mask = anat_skull_mask_in.join(surf_t1w_keys, by: [0, 1])
-    def anat_arm6_atlas = anat_arm6_atlas_in.join(surf_t1w_keys, by: [0, 1])
-    def anat_template_xfm = anat_template_xfm_in.join(surf_t1w_keys, by: [0, 1])
     // ============================================
     // INITIALIZATION
     // ============================================
@@ -94,13 +85,6 @@ workflow SURF_RECON_WF {
     surf_long_subject_id_ch = Channel.empty()
 
     if (surf_recon_enabled && anat_skullstripping_enabled) {
-        anat_for_surf_recon_in
-            .filter { sub, ses, anat_file, bids_name -> !isT1wFile(sub, ses, anat_file, bids_name) }
-            .subscribe { sub, ses, anat_file, bids_name ->
-                log.info "Surface reconstruction: skipped sub-${sub}${ses ? "_ses-${ses}" : ''} " +
-                    "(no T1w: anatomy was processed from the T2w, and surfaces need a T1w)"
-            }
-
         // Step 0: Calculate session count per subject (for surface reconstruction naming)
         def anat_sessions_per_subject = anat_for_surf_recon
             .map { sub, ses, anat_file, bids_name ->

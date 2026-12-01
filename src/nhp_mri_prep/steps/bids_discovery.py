@@ -124,9 +124,9 @@ def _select_anat_files(layout, anat_filters, bids_dir: Path, sub: str) -> List[A
 
 
 def _assign_anat_roles(anatomical_jobs: List[Dict[str, Any]], config: Dict[str, Any]) -> None:
-    """Tag every T2w job with ``anat_role``: "primary" or "secondary".
+    """Tag every anatomical job with ``anat_role``: "primary" or "secondary".
 
-    A T2w is primary -- it runs the full anatomical chain in place of a T1w -- when
+    A T1w is always primary. A T2w is primary -- it runs the full anatomical chain in place of a T1w -- when
     ``anat.primary_modality`` is "auto" and its subject has no T1w among the jobs, i.e.
     after the subject/session filters. Decided per subject, not per session: a T2w-only
     session of a subject with a T1w elsewhere stays secondary and is registered to that
@@ -144,6 +144,9 @@ def _assign_anat_roles(anatomical_jobs: List[Dict[str, Any]], config: Dict[str, 
     t1w_subjects = {j["subject_id"] for j in anatomical_jobs if j.get("suffix") == "T1w"}
     t2w_primary_subjects = set()
     for job in anatomical_jobs:
+        if job.get("suffix") == "T1w":
+            job["anat_role"] = "primary"
+            continue
         if job.get("suffix") != "T2w":
             continue
         primary = primary_modality == "auto" and job["subject_id"] not in t1w_subjects
@@ -153,14 +156,12 @@ def _assign_anat_roles(anatomical_jobs: List[Dict[str, Any]], config: Dict[str, 
 
     if not t2w_primary_subjects:
         return
-    from nhp_mri_prep.utils.templates import resolve_template
+    from nhp_mri_prep.utils.templates import is_custom_template_path, resolve_template
 
     output_space = (config.get("template") or {}).get("output_space") or (
         get_nested_config_value(get_default_config(), "template.output_space")
     )
     subs = ", ".join(f"sub-{s}" for s in sorted(t2w_primary_subjects))
-    from nhp_mri_prep.utils.templates import is_custom_template_path
-
     if is_custom_template_path(str(output_space)):
         # A T2w registered to a template of unknown contrast fails quietly; refuse.
         raise ValueError(
@@ -215,8 +216,9 @@ def discover_bids_dataset(
         - run: Run number (for func, None for anat)
         - entities: Full BIDS entities dictionary
         - needs_synthesis: Whether multiple T1w runs need synthesis (anat only)
-        - anat_role: T2w only -- "primary" (T2w-only subject, full anatomical chain)
-          or "secondary" (registered to the subject's T1w); see _assign_anat_roles
+        - anat_role: "primary" (T1w, or T2w of a T2w-only subject: full anatomical
+          chain) or "secondary" (T2w registered to the subject's T1w); see
+          _assign_anat_roles
     """
     bids_dir = Path(bids_dir)
     resolved_bids_dir = bids_dir.resolve()

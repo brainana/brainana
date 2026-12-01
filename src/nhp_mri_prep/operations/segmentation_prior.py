@@ -29,9 +29,10 @@ import nibabel as nib
 import numpy as np
 from scipy import ndimage as ndi
 
-PRIOR_TEMPLATE_HEAD = "tpl-NMT2Sym_res-05_{contrast}.nii.gz"  # whole head, same grid for T1w/T2w
-# image contrast -> template contrast (ex vivo T2w registers to the in vivo T2w template)
-PRIOR_TEMPLATE_CONTRAST = {"T1w": "T1w", "T2w": "T2w", "T2wExvivo": "T2w"}
+# Whole head, same grid for T1w/T2w; {contrast} is the image contrast (T1w, T2w). Not
+# resolve_template("NMT2Sym:res-05"): a spec resolves to the _brain image, and the
+# prior registers the head.
+PRIOR_TEMPLATE_HEAD = "tpl-NMT2Sym_res-05_{contrast}.nii.gz"
 PRIOR_TEMPLATE_BRAINMASK = "tpl-NMT2Sym_res-05_brainmask.nii.gz"
 PRIOR_ATLAS = "atlas-{atlas}_space-NMT2Sym_res-05.nii.gz"
 
@@ -135,8 +136,13 @@ def register_template_prior(
     T2w template.)"""
     from fastsurfer_nn.inference.segmentation import _resolve_atlas_path
 
+    from ..utils.templates import TEMPLATE_CONTRASTS
     from .registration import ants_apply_transforms, ants_register
 
+    if contrast not in TEMPLATE_CONTRASTS:
+        raise ValueError(
+            f"Unknown template contrast '{contrast}'; expected one of {TEMPLATE_CONTRASTS}"
+        )
     work_dir = Path(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
     reg_config = {
@@ -145,8 +151,7 @@ def register_template_prior(
     }
     reg = ants_register(
         fixedf=str(image_path),
-        movingf=str(_template_file(PRIOR_TEMPLATE_HEAD.format(
-            contrast=PRIOR_TEMPLATE_CONTRAST.get(contrast, "T1w")))),
+        movingf=str(_template_file(PRIOR_TEMPLATE_HEAD.format(contrast=contrast))),
         working_dir=str(work_dir),
         output_prefix="template_to_subject",
         config=reg_config,

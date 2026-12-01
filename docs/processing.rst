@@ -145,6 +145,12 @@ fine-tuned on macaque anatomical MRI with CHARM and SARM level 2 atlases
 (ARM2 parcellation). The network produces an atlas-labeled segmentation,
 from which a brain mask and optional hemisphere masks are derived.
 
+Model
+   Each image is segmented with the model of its contrast (T1w or T2w).
+   ``fastSurferCNN.model`` (default ``"auto"``) names a model instead: ``T1w``
+   applies to T1w images only, ``T2w`` or ``T2wExvivo`` (ex vivo T2w) to T2w
+   images only. Images of the other contrast keep their own model.
+
 Intensity scaling
    Intensities are rescaled to 0–255 before segmentation, capped relative
    to brain intensity so that very bright tissue outside the brain (e.g.

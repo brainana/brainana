@@ -770,6 +770,16 @@ def main():
             "true/false overrides general.anat_only in the config either way."
         ),
     )
+    parser.add_argument(
+        "--output_space",
+        type=str,
+        default=None,
+        help=(
+            "Overrides template.output_space in the config (the pipeline's "
+            "--output_space). Discovery needs it to refuse T2w-only subjects "
+            "when the output template has no T2w contrast."
+        ),
+    )
 
     args = parser.parse_args()
 
@@ -808,6 +818,10 @@ def main():
     # The CLI flag wins over the YAML key, matching param_resolver.groovy.
     if args.anat_only is not None:
         config.setdefault("general", {})["anat_only"] = args.anat_only
+    # Same precedence for --output_space (param_resolver.groovy maps it onto
+    # template.output_space); an empty value means "not given", as there.
+    if args.output_space is not None and args.output_space.strip():
+        config.setdefault("template", {})["output_space"] = args.output_space.strip()
 
     # Parse filtering parameters
     subjects_list = None

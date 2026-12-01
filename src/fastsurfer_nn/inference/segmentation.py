@@ -48,6 +48,44 @@ SEG_MODELS = {
     "T2w": "T2w_seg-ARM2_planexxx.pkl",
     "T2wExvivo": "T2wExvivo_seg-ARM2_planexxx.pkl",
 }
+# Image contrast each model is for: an explicit model only applies to images of its contrast.
+_SEG_MODEL_CONTRAST = {"T1w": "T1w", "T2w": "T2w", "T2wExvivo": "T2w"}
+
+
+def resolve_seg_model(
+    contrast: str, model: Optional[str] = None, logger: Optional[logging.Logger] = None
+) -> str:
+    """The ``SEG_MODELS`` key to segment an image of ``contrast`` with.
+
+    ``model`` None or "auto" -> the image's contrast. An explicit model applies only to
+    images of its contrast (T1w -> T1w images; T2w / T2wExvivo -> T2w images); for an
+    image of another contrast the image's own model is used and that is logged at info
+    level, so one setting can steer, e.g., only the T2w images of a mixed dataset.
+
+    Raises:
+        ValueError: ``model`` or the resolved key is not a known model.
+    """
+    log = logger or globals()["logger"]
+    if not model or model == "auto":
+        key = contrast
+    elif model not in SEG_MODELS:
+        raise ValueError(
+            f"No segmentation model for '{model}'. Known: {', '.join(SEG_MODELS)}"
+        )
+    elif _SEG_MODEL_CONTRAST[model] == contrast:
+        key = model
+    else:
+        key = contrast
+        log.info(
+            f"Model: fastSurferCNN.model {model} is for {_SEG_MODEL_CONTRAST[model]} "
+            f"images; this image is {contrast}, using the {contrast} model"
+        )
+    if key not in SEG_MODELS:
+        raise ValueError(
+            f"No segmentation model for '{key}'. Known: {', '.join(SEG_MODELS)}"
+        )
+    return key
+
 
 def _resolve_template_path(filename: str) -> Path:
     """Resolve a template filename under template_zoo/template/ (first match)."""
@@ -283,8 +321,9 @@ def run_segmentation(
     """
     Perform multi-class atlas segmentation using fastsurfer_nn.
 
-    The model is chosen by image contrast: ``SEG_MODELS[key]`` with key = ``model`` when
-    given (and not "auto"), else ``contrast`` (T1w, T2w; T2wExvivo must be asked for).
+    The model is chosen by image contrast: ``SEG_MODELS[resolve_seg_model(contrast, model)]``
+    -- the image's contrast (T1w, T2w), or ``model`` when it is for that contrast
+    (T2wExvivo must be asked for).
 
     This function performs segmentation and generates brain mask, segmentation, and hemisphere mask.
 
@@ -393,11 +432,7 @@ def run_segmentation(
     pretrained_dir = PRETRAINED_MODEL_DIR
 
     # Get checkpoint template for this modality
-    model_key = model if model and model != "auto" else contrast
-    if model_key not in SEG_MODELS:
-        raise ValueError(
-            f"No segmentation model for '{model_key}'. Known: {', '.join(SEG_MODELS)}"
-        )
+    model_key = resolve_seg_model(contrast, model, logger)
     ckpt_template = SEG_MODELS[model_key]
     logger.info(f"Model: {model_key} ({ckpt_template.replace('planexxx', '<plane>')})")
 

@@ -133,7 +133,7 @@ def test_segmentation_prior_registers_the_template_of_the_contrast(monkeypatch, 
         raise _Stop
 
     monkeypatch.setattr(reg, "ants_register", fake_register)
-    for contrast in ("T1w", "T2w", "T2wExvivo"):
+    for contrast in ("T1w", "T2w"):
         with pytest.raises(_Stop):
             register_template_prior(
                 tmp_path / "img.nii.gz", tmp_path / contrast, "ARM2", {},
@@ -142,8 +142,14 @@ def test_segmentation_prior_registers_the_template_of_the_contrast(monkeypatch, 
     assert seen == [
         "tpl-NMT2Sym_res-05_T1w.nii.gz",
         "tpl-NMT2Sym_res-05_T2w.nii.gz",
-        "tpl-NMT2Sym_res-05_T2w.nii.gz",
     ]
+    # contrast is the image's (T1w/T2w), never a model name; anything else is an error,
+    # not a silent T1w template.
+    with pytest.raises(ValueError, match="Unknown template contrast 'T2wExvivo'"):
+        register_template_prior(
+            tmp_path / "img.nii.gz", tmp_path / "x", "ARM2", {},
+            logging.getLogger("t"), contrast="T2wExvivo",
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -171,7 +177,7 @@ def test_seg_models_registry():
     [
         ("T2w", None, "T2w"),
         ("T2w", "auto", "T2w"),
-        ("T1w", "T2wExvivo", "T2wExvivo"),
+        ("T2w", "T2wExvivo", "T2wExvivo"),
     ],
 )
 def test_missing_checkpoint_is_an_error_not_a_fallback(
@@ -282,14 +288,14 @@ def test_config_validation_models_mirror_the_registry():
 # --------------------------------------------------------------------------- #
 # QC report methods text
 # --------------------------------------------------------------------------- #
-def _methods(counts, config):
+def _methods(counts, config, **context):
     from nhp_mri_prep.quality_control.reports import HtmlGenerator
 
     return HtmlGenerator.create_methods_section(
         {
             "metadata": {"version": "x"},
             "configuration": config,
-            "dataset_context": {"subject_file_counts": counts},
+            "dataset_context": {"subject_file_counts": counts, **context},
         }
     )
 
@@ -297,8 +303,38 @@ def _methods(counts, config):
 def test_report_says_a_t2w_only_subject_was_processed_from_its_t2w():
     html = _methods({"t1w": 0, "t2w": 1}, {"anat": {}})
     assert "No T1w was available for this subject" in html
-    assert "surface reconstruction, which requires a T1w, was not" in html
+    assert "T2w images were preprocessed as follows" in html
+    # One anatomical paragraph: no T1w heading, no surface sentence, no T1w coregistration.
+    assert "T1w preprocessing" not in html
+    assert "T2w preprocessing" not in html
+    assert "surface" not in html.lower()
     assert "coregistered to the T1w space" not in html
+    assert "template&#x27;s T2w image" in html
+
+
+def test_report_t2w_primary_comes_from_anat_role_not_counts():
+    # Counts say "T1w present", but discovery made the T2w primary (anat_role).
+    html = _methods({"t1w": 1, "t2w": 1}, {"anat": {}}, t2w_primary=True)
+    assert "T2w images were preprocessed as follows" in html
+    assert "surface" not in html.lower()
+    # And the reverse: counts look T2w-only but discovery kept the T2w secondary.
+    html = _methods({"t1w": 0, "t2w": 1}, {"anat": {}}, t2w_primary=False)
+    assert "No T1w was available" not in html
+    assert "coregistered to the T1w space" in html
+
+
+def test_subject_t2w_is_primary_reads_anat_role():
+    from nhp_mri_prep.quality_control.reports import _subject_t2w_is_primary
+
+    jobs = [
+        {"subject_id": "01", "suffix": "T2w", "anat_role": "primary"},
+        {"subject_id": "02", "suffix": "T1w", "anat_role": "primary"},
+        {"subject_id": "02", "suffix": "T2w", "anat_role": "secondary"},
+        {"subject_id": "03", "suffix": "T1w"},
+    ]
+    assert _subject_t2w_is_primary(jobs, "01") is True
+    assert _subject_t2w_is_primary(jobs, "02") is False
+    assert _subject_t2w_is_primary(jobs, "03") is None  # older jobs JSON: fall back
 
 
 def test_report_keeps_the_secondary_t2w_text_when_there_is_a_t1w():
@@ -308,16 +344,35 @@ def test_report_keeps_the_secondary_t2w_text_when_there_is_a_t1w():
 
 
 @pytest.mark.parametrize(
-    "kwargs,expected",
+    "contrast,model,expected",
     [
-        ({"contrast": "T1w", "model": "auto"}, "T1w_seg-ARM2"),
-        ({"contrast": "T2w", "model": "auto"}, "T2w_seg-ARM2"),
-        ({"contrast": "T2w"}, "T2w_seg-ARM2"),
-        ({"contrast": "T1w", "model": "T2wExvivo"}, "T2wExvivo_seg-ARM2"),
+        # auto / unset -> the image's contrast
+        ("T1w", None, "T1w"),
+        ("T1w", "auto", "T1w"),
+        ("T2w", None, "T2w"),
+        ("T2w", "auto", "T2w"),
+        # an explicit model applies to images of its contrast ...
+        ("T1w", "T1w", "T1w"),
+        ("T2w", "T2w", "T2w"),
+        ("T2w", "T2wExvivo", "T2wExvivo"),
+        # ... and an image of the other contrast keeps its own model
+        ("T2w", "T1w", "T2w"),
+        ("T1w", "T2w", "T1w"),
+        ("T1w", "T2wExvivo", "T1w"),
     ],
 )
-def test_sidecar_names_the_segmentation_model(kwargs, expected):
-    pytest.importorskip("fastsurfer_nn.inference.segmentation")
-    from nhp_mri_prep.operations.preprocessing import _segmentation_model_name
+def test_resolve_seg_model_matrix(contrast, model, expected, caplog):
+    seg = pytest.importorskip("fastsurfer_nn.inference.segmentation")
+    import logging
 
-    assert _segmentation_model_name(kwargs) == expected
+    with caplog.at_level(logging.INFO, logger=seg.logger.name):
+        assert seg.resolve_seg_model(contrast, model) == expected
+    mismatch = model not in (None, "auto") and model != expected
+    assert ("is for" in caplog.text) == mismatch
+
+
+@pytest.mark.parametrize("contrast,model", [("T1w", "PD"), ("PD", None), ("PD", "T1w")])
+def test_resolve_seg_model_unknown_is_an_error(contrast, model):
+    seg = pytest.importorskip("fastsurfer_nn.inference.segmentation")
+    with pytest.raises(ValueError, match="No segmentation model for 'PD'"):
+        seg.resolve_seg_model(contrast, model)

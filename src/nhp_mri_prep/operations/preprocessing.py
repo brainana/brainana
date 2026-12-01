@@ -57,7 +57,7 @@ from ..utils.mri import (
     write_inner_box_mask,
 )
 
-from fastsurfer_nn.inference.segmentation import run_segmentation
+from fastsurfer_nn.inference.segmentation import SEG_MODELS, resolve_seg_model, run_segmentation
 
 # %%
 # Default for template padding during conform (fraction of dimension, e.g. 0.1 = 10% per side)
@@ -1458,8 +1458,8 @@ def apply_segmentation(
 ) -> Dict[str, str]:
     """Perform brain segmentation using fastsurfer_nn.
 
-    ``contrast`` (T1w, T2w) selects the CNN model unless
-    ``fastSurferCNN.model`` names one, and the template the brain-coverage check
+    ``contrast`` (T1w, T2w) selects the CNN model (``fastSurferCNN.model`` overrides it
+    only for images of the model's contrast) and the template the brain-coverage check
     registers. The V1 white-matter fix (T1w templates, surfaces only) runs for T1w only.
 
     This function performs multi-class atlas segmentation using fastsurfer_nn,
@@ -1558,11 +1558,13 @@ def apply_segmentation(
             if fscnn_cfg.get("fix_roi_wm") is True or fscnn_cfg.get("fix_V1_WM") is True:
                 logger.warning(f"Segmentation: V1 WM fix is T1w-only; skipped for {contrast}")
             fix_roi_wm = False
+        # One model per image, by contrast; an explicit fastSurferCNN.model applies only
+        # to images of its contrast (resolve_seg_model).
         segmentation_kwargs = {
             "input_image": image_path,
             "modal": modal,
             "contrast": contrast,
-            "model": fscnn_cfg.get("model", "auto"),
+            "model": resolve_seg_model(contrast, fscnn_cfg.get("model", "auto"), logger),
             "output_dir": temp_output_dir,
             "device_id": gpu_device,
             "logger": logger,
@@ -1987,15 +1989,6 @@ def _intensity_cap_check(image_path: Path, logger: logging.Logger) -> Dict[str, 
     return qc
 
 
-def _segmentation_model_name(segmentation_kwargs: Dict[str, Any]) -> str:
-    """The CNN model a segmentation ran with, as its checkpoint stem (e.g. T2w_seg-ARM2)."""
-    from fastsurfer_nn.inference.segmentation import SEG_MODELS
-
-    model = segmentation_kwargs.get("model")
-    key = model if model and model != "auto" else segmentation_kwargs.get("contrast", "T1w")
-    return SEG_MODELS.get(key, key).replace("_planexxx.pkl", "")
-
-
 def _anat_segmentation_checks(
     *,
     image_path: Path,
@@ -2031,7 +2024,11 @@ def _anat_segmentation_checks(
     qc: Dict[str, Any] = _intensity_cap_check(image_path, logger)
     qc.update(_mask_volume_check(result["brain_mask"], config, logger))
     qc["SegmentationPasses"] = 1
-    qc["SegmentationModel"] = _segmentation_model_name(segmentation_kwargs)
+    # The CNN model the segmentation ran with, as its checkpoint stem (e.g. T2w_seg-ARM2).
+    seg_model = resolve_seg_model(
+        segmentation_kwargs.get("contrast", "T1w"), segmentation_kwargs.get("model")
+    )
+    qc["SegmentationModel"] = SEG_MODELS[seg_model].replace("_planexxx.pkl", "")
 
     n4_cfg = fscnn_cfg.get("pre_inference_n4") or {}
     n4_mode = n4_cfg.get("enabled", "auto")

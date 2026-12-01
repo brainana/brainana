@@ -137,6 +137,9 @@ run_bids_discovery() {
     local sessions=$(extract_param "sessions" "${args[@]}")
     local tasks=$(extract_param "tasks" "${args[@]}")
     local runs=$(extract_param "runs" "${args[@]}")
+    # --output_space overrides template.output_space (as in param_resolver.groovy);
+    # discovery needs it to refuse T2w-only subjects for a template without T2w.
+    local output_space=$(extract_param "output_space" "${args[@]}")
 
     # --anat_only is a boolean: a bare flag means true, an explicit value is
     # honoured (Nextflow reads `--anat_only false` as false). Forwarded with
@@ -175,6 +178,7 @@ run_bids_discovery() {
     [ -n "$sessions" ] && cmd+=("--sessions" "$sessions")
     [ -n "$tasks" ] && cmd+=("--tasks" "$tasks")
     [ -n "$runs" ] && cmd+=("--runs" "$runs")
+    [ -n "$output_space" ] && cmd+=("--output_space" "$output_space")
     [ -n "$anat_only" ] && cmd+=("--anat_only" "$anat_only")
     
     # Run discovery

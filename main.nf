@@ -181,7 +181,7 @@ workflow {
         FUNC_WF(
             Channel.fromList(rows.collect { [it.sub, it.ses, file(it.brain), it.bids_name] }),
             Channel.fromList(withXfm.collect { [it.sub, it.ses, it.bids_name, file(it.xfm_fwd), file(it.xfm_inv)] }),
-            Channel.fromList(withXfm.collect { [it.sub, it.ses, file(reused.template)] }),
+            Channel.fromList(withXfm.collect { [it.sub, it.ses, file(it.template ?: reused.template)] }),
             Channel.fromList(reused.fastsurfer.collect { [it.sub, it.ses, it.id] }),
             Channel.fromList(withSeg.collect { [it.sub, it.ses, file(it.seg)] }),
             Channel.fromList(withSeg.collect { [it.sub, it.ses, file(it.lut)] })

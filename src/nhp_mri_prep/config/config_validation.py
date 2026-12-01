@@ -28,7 +28,8 @@ VALID_SYNTHESIS_LEVELS = ("subject", "session", "session_longitudinal")
 # from its T2w; "t1w" keeps T2w secondary (registered to a T1w) only.
 VALID_PRIMARY_MODALITIES = ("auto", "t1w")
 
-# anat.skullstripping_segmentation.fastSurferCNN.model: "auto" = the image's contrast.
+# anat.skullstripping_segmentation.fastSurferCNN.model: "auto" = the image's contrast; a
+# named model applies only to images of its contrast (resolve_seg_model).
 # Mirrors fastsurfer_nn.inference.segmentation.SEG_MODELS (not imported: torch).
 VALID_SEG_MODELS = ("auto", "T1w", "T2w", "T2wExvivo")
 

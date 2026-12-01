@@ -72,7 +72,8 @@ def collect_anat_outputs(
     Returns ``{"template": path, "anat": [row, ...], "fastsurfer": [row, ...]}``. Each anat
     row has ``sub``/``ses`` (no prefixes; ``ses`` is "" for subject-level anatomy), ``brain``,
     ``bids_name`` (the T1w basename the anatomical workflow names outputs from), and, when
-    published, ``xfm_fwd``/``xfm_inv``/``seg``/``lut``. Fastsurfer rows are ``sub``/``ses``/``id``.
+    published, ``xfm_fwd``/``xfm_inv`` with ``template`` (the template of the row's
+    contrast, the registration reference) and ``seg``/``lut``. Fastsurfer rows are ``sub``/``ses``/``id``.
     Raises AnatReuseError when the directory has no T1w brain, used another output space, or
     is ``output_dir`` itself. Subjects without anatomy are not an error: the functional
     workflow registers them to the template, as in a full run.
@@ -94,6 +95,16 @@ def collect_anat_outputs(
             f"'{output_space}'; the T1w->template transforms would not match"
         )
     label = space_label_for(output_space)
+    templates: Dict[str, Path] = {}
+
+    def _template_for(contrast: str) -> Path:
+        try:
+            templates[contrast] = resolve_template(output_space, contrast=contrast)
+        except ValueError:
+            # No template of this contrast (cannot occur for outputs brainana wrote:
+            # discovery refuses T2w-only subjects then); keep the run-level one.
+            templates[contrast] = resolve_template(output_space)
+        return templates[contrast]
 
     rows: List[Dict[str, Any]] = []
     for brain in sorted(anat_dir.glob("sub-*/**/anat/*_desc-preproc_T?w_brain.nii.gz")):
@@ -114,7 +125,13 @@ def collect_anat_outputs(
         fwd = _one(list(d.glob(f"{prefix}_from-{mod}_to-{label}_mode-image_xfm.*")))
         inv = _one(list(d.glob(f"{prefix}_from-{label}_to-{mod}_mode-image_xfm.*")))
         if fwd and inv:
-            row.update(xfm_fwd=str(fwd), xfm_inv=str(inv))
+            # The registration reference is the template of the anatomical's contrast,
+            # as ANAT_REGISTRATION used it (the T2w template for a T2w-only subject).
+            row.update(
+                xfm_fwd=str(fwd),
+                xfm_inv=str(inv),
+                template=str(templates.get(mod) or _template_for(mod)),
+            )
         for seg in sorted(d.glob(f"{prefix}_space-{mod}_desc-brain_atlas*.nii.gz")):
             lut = seg.with_name(seg.name[: -len(".nii.gz")] + ".tsv")
             if lut.is_file():

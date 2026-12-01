@@ -288,6 +288,7 @@ but needs affine+warp composition at every site.
 | `PreInferenceN4` | `Trigger`, `Region`, `ShrinkFactor`, `BSplineFitting`, `Pass2Kept`; `Error` when pass 2 itself failed (pass 1 kept) |
 | `SegmentationCheckFailed` | the N4 or the prior failed before any decision; pass 1 kept, single pass |
 | `TemplatePrior` | `Pass1` / `Pass2` {`TemplateDice`, `MissedCm3`, `Reliable`}, final `TemplateDice`, `MissedCm3`, `Reliable`, `MinMissedCm3`, `Engine`; or `RegistrationFailed` |
+| `SegmentationModel` | checkpoint stem of the model used, e.g. `T1w_seg-ARM2`, `T2w_seg-ARM2` |
 | `LabelVolumeCheck` | {`MinLabelRatio`, `Label`, `LabelsBelow`, `MinRatio`} for the final segmentation; pass 1's under `Pass1` when pass 2 was kept |
 
 Work files: `pre_inference_n4/{search_region,pre_inference_n4}.nii.gz`,
@@ -300,6 +301,7 @@ Work files: `pre_inference_n4/{search_region,pre_inference_n4}.nii.gz`,
 anat:
   skullstripping_segmentation:
     fastSurferCNN:
+      model: "auto"          # auto | T1w | T2w | T2wExvivo (per contrast, see below)
       pre_inference_n4:
         enabled: "auto"      # auto | true | false
         shrink_factor: 4
@@ -309,6 +311,15 @@ anat:
         enabled: true        # false skips the registration; the volume rule takes over
         min_missed_cm3: 0.5
 ```
+
+Model choice is per image (`resolve_seg_model(contrast, model)` in
+`fastsurfer_nn/inference/segmentation.py`, used by both `run_segmentation` and the
+`SegmentationModel` provenance in `preprocessing.py`): `auto` -> the image's contrast;
+an explicit model applies only to images of its contrast (`T1w` -> T1w images;
+`T2w`/`T2wExvivo` -> T2w images). For an image of the other contrast the image's own
+model is used and an info line is logged, so e.g. `T2wExvivo` on a dataset with T1w and
+T2w changes only the T2w segmentations (secondary T2w included) and never runs a T2w
+model on a T1w. (Until 2026-11-30 an explicit model applied to every image of either contrast.)
 
 Constants, deliberately not exposed: `SEARCH_REGION_MARGIN_MM = 15`,
 `HEAD_THRESHOLD_FRACTION = 0.1`, `MISSED_CORE_MM = 1`, `MISSED_OPENING_MM = 1`,

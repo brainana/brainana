@@ -158,3 +158,7 @@ def test_t2w_only_subject_reuses_its_t2w(out_tree):
     assert r["xfm_fwd"].endswith("sub-04_ses-c_from-T2w_to-NMT2Sym_mode-image_xfm.nii.gz")
     assert r["xfm_inv"].endswith("sub-04_ses-c_from-NMT2Sym_to-T2w_mode-image_xfm.nii.gz")
     assert r["seg"].endswith("sub-04_ses-c_space-T2w_desc-brain_atlasARM2.nii.gz")
+    # The registration reference is the template of the row's contrast.
+    assert "T2w" in Path(r["template"]).name
+    assert "T1w" in Path(rows[("01", "a")]["template"]).name
+    assert rows[("01", "a")]["template"] == collect_anat_outputs(out_tree, SPACE)["template"]

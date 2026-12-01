@@ -1585,15 +1585,16 @@ process ANAT_BACKPROJECT_ATLASES_TO_T1W {
     label 'cpu'
     tag "${subject_id}_${session_id}"
 
-    // atlas_space-T1w, or atlas_space-T2w for a T2w-only subject (bids_name's suffix;
-    // must match the space- label _backprojection_space_label puts on the files)
-    publishDir "${params.output_dir}/sub-${subject_id}${session_id ? "/ses-${session_id}" : ""}/anat/atlas_space-${new File(bids_name.toString()).name.tokenize('_.').reverse().find { it == 'T1w' || it == 'T2w' } ?: 'T1w'}",
+    // atlas_space-T1w, or atlas_space-T2w for a T2w-only subject: anat_space is
+    // channelHelpers.bidsAnatSuffix(bids_name), computed by the caller (must match the
+    // space- label _backprojection_space_label puts on the files)
+    publishDir "${params.output_dir}/sub-${subject_id}${session_id ? "/ses-${session_id}" : ""}/anat/atlas_space-${anat_space}",
         mode: 'copy',
         pattern: 'atlas/*.{nii.gz,json,tsv,md,bib}',
         saveAs: { f -> new File(f.toString()).name }
 
     input:
-    tuple val(subject_id), val(session_id), val(bids_name), path(inverse_xfm), path(t1w_reference)
+    tuple val(subject_id), val(session_id), val(bids_name), path(inverse_xfm), path(t1w_reference), val(anat_space)
     path config_file
 
     output:
@@ -2386,8 +2387,8 @@ process ANAT_APPLY_TRANSFORM_MASK {
         pattern: '*desc-brain_mask.{nii.gz,json}'
 
     input:
-    // Input: [sub, ses, mask_file, registration_transform, registration_reference]
-    tuple val(subject_id), val(session_id), path(mask_file), path(registration_transform), path(registration_reference)
+    // Input: [sub, ses, mask_file, registration_transform, registration_reference, bids_name]
+    tuple val(subject_id), val(session_id), path(mask_file), path(registration_transform), path(registration_reference), val(bids_name)
     path config_file
 
     output:
@@ -2400,7 +2401,7 @@ process ANAT_APPLY_TRANSFORM_MASK {
     \${PYTHON:-python3} <<EOF
 from nhp_mri_prep.operations.registration import ants_apply_transforms
 from nhp_mri_prep.utils.bids import get_filename_stem, replace_bids_space
-from nhp_mri_prep.utils.nextflow import create_output_link, save_metadata, load_config
+from nhp_mri_prep.utils.nextflow import create_output_link, save_metadata, load_config, detect_modality
 from nhp_mri_prep.utils.sidecar import write_derivative_sidecar
 from nhp_mri_prep.utils.templates import resolve_template
 from pathlib import Path
@@ -2408,6 +2409,9 @@ import re
 
 # Load config
 config = load_config('${config_file}')
+
+# Contrast of the anatomical the mask was registered with (T2w for a T2w-only subject)
+modality = detect_modality(Path('${bids_name}').name)
 
 # Get mask file path
 mask_file = Path('${mask_file}')
@@ -2451,7 +2455,7 @@ create_output_link(Path(mask_result["imagef_registered"]), bids_output_filename)
 # Sidecar (brain mask in template space -> TemplateSource from config output_space)
 _mask_output_space = config.get('template', {}).get('output_space')
 try:
-    _mask_template_path = str(resolve_template(_mask_output_space)) if _mask_output_space else None
+    _mask_template_path = str(resolve_template(_mask_output_space, contrast=modality)) if _mask_output_space else None
 except Exception:
     _mask_template_path = None
 write_derivative_sidecar(
