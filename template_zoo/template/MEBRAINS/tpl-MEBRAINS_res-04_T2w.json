@@ -2,8 +2,8 @@
   "Description": "Original MEBRAINS T2-weighted template (Balan et al., 2024; built with SPM12 + multibrain), from the MEBRAINS distribution. Not synthetic.",
   "License": "CC BY-NC-SA (as the MEBRAINS T1w templates; see the MEBRAINS licence)",
   "IntensityScale": "the MEBRAINS distribution's own (unchanged)",
-  "Source": "/mnt/DataDrive2/macaque/atlas/MEBRAINS/MEBRAINS_volume_templates",
-  "GeneratedBy": "macaque/monkey_unet_prep/tools/build_t2w_template.py",
+  "Source": "MEBRAINS volume templates distribution (Balan et al., 2024)",
+  "GeneratedBy": "build_t2w_template.py (brainana T2w template builder; not shipped)",
   "Date": "2026-11-30",
   "Extent": "whole head",
   "SourceFile": "MEBRAINS_T2.nii.gz (unmodified data)"

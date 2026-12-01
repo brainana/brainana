@@ -6,6 +6,7 @@ from scipy.spatial import ConvexHull
 
 from nhp_mri_prep.quality_control.snapshots import (
     _mesh_plane_segments,
+    _tkr_to_canonical_vox,
     create_surf_recon_tissue_seg_qc,
 )
 
@@ -43,21 +44,78 @@ def test_plane_missing_mesh_gives_no_segments():
     assert _mesh_plane_segments(verts, faces, axis=0, pos=50.0).shape == (0, 2, 2)
 
 
+# Fake norm.mgz geometry: LIA like a FreeSurfer conform, 0.5 mm voxels, nonzero c_ras, and
+# the brain off the volume centre, so a wrong tkr -> voxel transform (scanner instead of tkr
+# RAS, native instead of canonical voxels) lands the outlines far from the brain.
+_N = 64
+_ZOOM = 0.5
+_C_RAS = np.array([3.0, -12.0, 7.0])
+_BALL_VOX = np.array([24, 38, 30])  # native (LIA) voxel index of the ball centre
+_HEMI_DX = 1.0  # mm; lh/rh spheres sit at -/+ this x around the ball centre
+
+
+def _lia_affine() -> np.ndarray:
+    aff = np.eye(4)
+    # i -> Left, j -> Inferior, k -> Anterior
+    aff[:3, :3] = np.array([[-1, 0, 0], [0, 0, 1], [0, -1, 0]]) * _ZOOM
+    aff[:3, 3] = _C_RAS - aff[:3, :3] @ np.full(3, _N / 2)
+    return aff
+
+
 def _fake_subject(root):
-    """norm.mgz ball plus white/pial spheres in its tkr RAS space."""
+    """norm.mgz ball plus white/pial spheres in its tkr RAS space, as FreeSurfer writes them."""
     (root / "mri").mkdir(parents=True)
     (root / "surf").mkdir()
-    n = 64
-    ijk = np.indices((n, n, n)).reshape(3, -1).T
-    vol = np.where(np.linalg.norm(ijk - n / 2, axis=1) < 22, 100.0, 0.0)
-    img = nib.MGHImage(
-        vol.reshape(n, n, n).astype(np.float32), np.diag([-1, 1, 1, 1.0])
-    )
+    ijk = np.indices((_N, _N, _N)).reshape(3, -1).T
+    vol = np.where(np.linalg.norm(ijk - _BALL_VOX, axis=1) < 20, 100.0, 0.0)
+    img = nib.MGHImage(vol.reshape(_N, _N, _N).astype(np.float32), _lia_affine())
+    assert np.allclose(img.header["Pxyz_c"], _C_RAS)
     nib.save(img, str(root / "mri" / "norm.mgz"))
-    for name, radius in (("white", 14.0), ("pial", 20.0)):
-        for hemi, x in (("lh", -1.0), ("rh", 1.0)):
-            v, f = _sphere(radius, center=(x, 0.0, 0.0))
+    center_tkr = nib.affines.apply_affine(img.header.get_vox2ras_tkr(), _BALL_VOX)
+    for name, radius in (("white", 5.0), ("pial", 8.0)):
+        for hemi, dx in (("lh", -_HEMI_DX), ("rh", _HEMI_DX)):
+            v, f = _sphere(radius, center=center_tkr + (dx, 0.0, 0.0))
             nib.freesurfer.write_geometry(str(root / "surf" / f"{hemi}.{name}"), v, f)
+    return img
+
+
+def test_surfaces_land_on_the_brain_in_canonical_voxels(tmp_path):
+    """tkr RAS surfaces, mapped to the displayed (canonical RAS) voxels, are centred on the
+    ball in every slicing direction."""
+    img = _fake_subject(tmp_path / "sub-01")
+    canon = nib.as_closest_canonical(img)
+    tkr_to_vox = _tkr_to_canonical_vox(img, canon)
+    # Ball centre in canonical voxels, via scanner RAS (independent of the tkr matrix).
+    center = nib.affines.apply_affine(
+        np.linalg.inv(canon.affine), nib.affines.apply_affine(img.affine, _BALL_VOX)
+    )
+    surfs = [
+        nib.freesurfer.read_geometry(str(tmp_path / "sub-01" / "surf" / f"{h}.white"))
+        for h in ("lh", "rh")
+    ]
+    for axis, in_plane in enumerate(((1, 2), (0, 2), (0, 1))):
+        segs = np.concatenate(
+            [
+                _mesh_plane_segments(
+                    nib.affines.apply_affine(tkr_to_vox, v),
+                    f,
+                    axis,
+                    round(center[axis]),
+                )
+                for v, f in surfs
+            ]
+        )
+        assert len(segs) > 20, (
+            f"axis {axis}: the plane through the ball misses the surfaces"
+        )
+        # lh/rh are offset symmetrically in x, so their pooled outline centres on the ball.
+        assert np.allclose(
+            segs.reshape(-1, 2).mean(0), center[list(in_plane)], atol=1.0
+        ), (
+            axis,
+            segs.reshape(-1, 2).mean(0),
+            center[list(in_plane)],
+        )
 
 
 def test_figure_is_written(tmp_path):

@@ -105,10 +105,22 @@ def _with_contrast(t1w_path: str, contrast: str, template_spec: str) -> str:
     parts[parts.index("T1w")] = contrast
     candidate = path.with_name("_".join(parts))
     if not candidate.is_file():
+        # template_zoo/template/<Space>/tpl-*: list the space:res this zoo ships for the
+        # contrast (head and _brain images share a spec; res-025 ships _brain only).
+        shipped = sorted(
+            {
+                ":".join(f.name.split("_")[:2]).removeprefix("tpl-")
+                for pattern in (
+                    f"tpl-*_{contrast}.nii.gz",
+                    f"tpl-*_{contrast}_brain.nii.gz",
+                )
+                for f in path.parent.parent.glob(f"*/{pattern}")
+            }
+        )
         raise ValueError(
             f"No {contrast} template for output space '{template_spec}' "
-            f"(expected {candidate.name}). {contrast} templates ship for NMT2Sym "
-            f"(res-05, res-1, res-025) and MEBRAINS (res-04, res-05)."
+            f"(expected {candidate.name}). {contrast} templates ship for: "
+            f"{', '.join(shipped) or 'none'}."
         )
     return str(candidate)
 
@@ -292,9 +304,8 @@ class TemplateManager:
 
         ``contrast`` (T1w, T2w) picks the template image of that contrast. Templates are
         catalogued by their T1w files; the T2w one is the same name with ``_T1w`` ->
-        ``_T2w``. NMT2Sym (res-05, res-1, res-025; a synthetic average of PRIME-DE T2w,
-        see its .json sidecar) and MEBRAINS (res-04, res-05; the original MEBRAINS T2)
-        ship one. A missing T2w counterpart is an error, never a fallback to the T1w
+        ``_T2w``; each shipped T2w template documents its origin in its .json sidecar.
+        A missing T2w counterpart is an error, never a fallback to the T1w
         image. A custom template file is returned as given: its contrast is the user's
         responsibility (discovery refuses one for T2w-only subjects).
 

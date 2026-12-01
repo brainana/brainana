@@ -1172,6 +1172,18 @@ def _mesh_plane_segments(
     return pts[edge_cross][:, _IN_PLANE[axis]].reshape(-1, 2, 2)
 
 
+def _tkr_to_canonical_vox(img, canon) -> np.ndarray:
+    """4x4 map from FreeSurfer tkr RAS of ``img`` to voxels of ``canon``.
+
+    FreeSurfer surfaces are in tkr RAS of norm.mgz -> scanner RAS -> canonical voxels.
+    """
+    return (
+        np.linalg.inv(canon.affine)
+        @ img.affine
+        @ np.linalg.inv(img.header.get_vox2ras_tkr())
+    )
+
+
 def create_surf_recon_tissue_seg_qc(
     fs_subject_dir: Union[str, Path],
     save_f: Union[str, Path],
@@ -1230,12 +1242,7 @@ def create_surf_recon_tissue_seg_qc(
         canon = nib.as_closest_canonical(img)
         vol = np.asarray(canon.dataobj, dtype=np.float32)
         zooms = np.array(canon.header.get_zooms()[:3], dtype=float)
-        # FreeSurfer surfaces are in tkr RAS of norm.mgz -> scanner RAS -> canonical voxels.
-        tkr_to_vox = (
-            np.linalg.inv(canon.affine)
-            @ img.affine
-            @ np.linalg.inv(img.header.get_vox2ras_tkr())
-        )
+        tkr_to_vox = _tkr_to_canonical_vox(img, canon)
         surfs = {}
         for name, files in surf_files.items():
             surfs[name] = []

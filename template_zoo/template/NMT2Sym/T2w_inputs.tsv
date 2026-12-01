@@ -1,77 +1,77 @@
-file	site	sub	used	r_with_first_pass	note
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-amu/sub-032214/ses-001/anat/sub-032214_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-amu	sub-032214	yes	0.8271	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-amu/sub-032215/ses-001/anat/sub-032215_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-amu	sub-032215	yes	0.8364	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-amu/sub-032216/ses-001/anat/sub-032216_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-amu	sub-032216	yes	0.8496	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-bordeaux/sub-m01/anat/sub-m01_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-bordeaux	sub-m01	yes	0.7561	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-bordeaux/sub-m02/anat/sub-m02_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-bordeaux	sub-m02	yes	0.7605	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-bordeaux/sub-m04/anat/sub-m04_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-bordeaux	sub-m04	yes	0.8066	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-bordeaux/sub-m05/anat/sub-m05_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-bordeaux	sub-m05	yes	0.7954	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-bordeaux/sub-m06/anat/sub-m06_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-bordeaux	sub-m06	yes	0.8157	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-bordeaux/sub-m07/anat/sub-m07_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-bordeaux	sub-m07	yes	0.8233	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-bordeaux/sub-m08/anat/sub-m08_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-bordeaux	sub-m08	yes	0.8190	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-bordeaux/sub-m09/anat/sub-m09_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-bordeaux	sub-m09	yes	0.8061	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-mcgill/sub-032207/anat/sub-032207_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mcgill	sub-032207	yes	0.7722	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-mcgill/sub-032208/anat/sub-032208_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mcgill	sub-032208	yes	0.7689	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-mountsinaiP/sub-032147/ses-001/anat/sub-032147_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiP	sub-032147	yes	0.8275	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-mountsinaiP/sub-032150/ses-001/anat/sub-032150_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiP	sub-032150	yes	0.8137	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-mountsinaiP/sub-032151/ses-001/anat/sub-032151_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiP	sub-032151	yes	0.7107	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-mountsinaiP/sub-032152/ses-001/anat/sub-032152_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiP	sub-032152	yes	0.8014	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-mountsinaiP/sub-032153/ses-001/anat/sub-032153_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiP	sub-032153	yes	0.7710	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-mountsinaiS/sub-032157/ses-001/anat/sub-032157_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiS	sub-032157	yes	0.6526	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-mountsinaiS/sub-032158/ses-001/anat/sub-032158_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiS	sub-032158	yes	0.6072	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-newcastle/sub-032097/ses-002/anat/sub-032097_ses-002_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032097	yes	0.8245	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-newcastle/sub-032100/ses-003/anat/sub-032100_ses-003_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032100	yes	0.8252	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-newcastle/sub-032102/ses-002/anat/sub-032102_ses-002_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032102	yes	0.8058	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-newcastle/sub-032104/ses-003/anat/sub-032104_ses-003_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032104	yes	0.8263	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-newcastle/sub-032105/ses-001/anat/sub-032105_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032105	yes	0.7609	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-newcastle/sub-032110/ses-001/anat/sub-032110_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032110	yes	0.8303	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ohsu/sub-032218/anat/sub-032218_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ohsu	sub-032218	yes	0.6301	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-princeton/sub-032144/ses-001/anat/sub-032144_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-princeton	sub-032144	yes	0.6336	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-princeton/sub-032145/ses-001/anat/sub-032145_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-princeton	sub-032145	yes	0.6198	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-sbri/sub-032309/ses-001/anat/sub-032309_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-sbri	sub-032309	yes	0.8062	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-sbri/sub-032310/ses-001/anat/sub-032310_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-sbri	sub-032310	yes	0.8113	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-sbri/sub-032311/ses-001/anat/sub-032311_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-sbri	sub-032311	yes	0.8354	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ucdavis/sub-032125/ses-001/anat/sub-032125_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032125	yes	0.8262	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ucdavis/sub-032126/ses-001/anat/sub-032126_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032126	yes	0.8384	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ucdavis/sub-032127/ses-001/anat/sub-032127_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032127	yes	0.8522	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ucdavis/sub-032128/ses-001/anat/sub-032128_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032128	yes	0.8545	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ucdavis/sub-032129/ses-001/anat/sub-032129_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032129	yes	0.8407	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ucdavis/sub-032130/ses-001/anat/sub-032130_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032130	yes	0.7970	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ucdavis/sub-032131/ses-001/anat/sub-032131_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032131	yes	0.8528	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ucdavis/sub-032132/ses-001/anat/sub-032132_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032132	yes	0.8631	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ucdavis/sub-032133/ses-001/anat/sub-032133_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032133	yes	0.8558	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ucdavis/sub-032134/ses-001/anat/sub-032134_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032134	yes	0.8603	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ucdavis/sub-032135/ses-001/anat/sub-032135_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032135	yes	0.8305	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ucdavis/sub-032136/ses-001/anat/sub-032136_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032136	yes	0.8489	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ucdavis/sub-032137/ses-001/anat/sub-032137_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032137	yes	0.8539	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ucdavis/sub-032138/ses-001/anat/sub-032138_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032138	yes	0.8623	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ucdavis/sub-032139/ses-001/anat/sub-032139_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032139	yes	0.8596	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ucdavis/sub-032140/ses-001/anat/sub-032140_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032140	yes	0.8803	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ucdavis/sub-032141/ses-001/anat/sub-032141_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032141	yes	0.8288	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ucdavis/sub-032142/ses-001/anat/sub-032142_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032142	yes	0.8320	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ucdavis/sub-032143/ses-001/anat/sub-032143_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032143	yes	0.8129	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-uminn/sub-032123/ses-001/anat/sub-032123_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uminn	sub-032123	yes	0.6970	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-uwo/sub-032186/ses-001/anat/sub-032186_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032186	yes	0.7026	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-uwo/sub-032188/ses-001/anat/sub-032188_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032188	yes	0.7740	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-uwo/sub-032189/ses-001/anat/sub-032189_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032189	yes	0.6895	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-uwo/sub-032190/ses-001/anat/sub-032190_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032190	yes	0.6927	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-uwo/sub-032191/ses-001/anat/sub-032191_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032191	yes	0.7045	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-uwo/sub-032192/ses-001/anat/sub-032192_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032192	yes	0.6325	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-uwo/sub-032194/ses-001/anat/sub-032194_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032194	yes	0.7169	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-uwo/sub-032195/ses-001/anat/sub-032195_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032195	yes	0.7228	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-uwo/sub-032197/ses-001/anat/sub-032197_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032197	yes	0.7099	
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ecnu/sub-032211/ses-001/anat/sub-032211_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ecnu	sub-032211	no	nan	badQC / excluded / T2w QC failed
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-newcastle/sub-032106/ses-001/anat/sub-032106_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032106	no	nan	badQC / excluded / T2w QC failed
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-newcastle/sub-032107/ses-001/anat/sub-032107_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032107	no	nan	badQC / excluded / T2w QC failed
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-newcastle/sub-032108/ses-001/anat/sub-032108_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032108	no	nan	badQC / excluded / T2w QC failed
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-newcastle/sub-032109/ses-001/anat/sub-032109_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032109	no	nan	badQC / excluded / T2w QC failed
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-uminn/sub-032122/ses-001/anat/sub-032122_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uminn	sub-032122	no	nan	badQC / excluded / T2w QC failed
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-uwo/sub-032193/ses-001/anat/sub-032193_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032193	no	nan	badQC / excluded / T2w QC failed
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-uwo/sub-032196/ses-001/anat/sub-032196_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032196	no	nan	badQC / excluded / T2w QC failed
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-amu/sub-032213/ses-001/anat/sub-032213_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-amu	sub-032213	no	0.4674	outlier: r=0.467 < 0.604
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-bordeaux/sub-m03/anat/sub-m03_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-bordeaux	sub-m03	no	0.5784	outlier: r=0.578 < 0.604
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-mountsinaiS/sub-032155/ses-001/anat/sub-032155_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiS	sub-032155	no	0.5950	outlier: r=0.595 < 0.604
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-mountsinaiS/sub-032156/ses-001/anat/sub-032156_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiS	sub-032156	no	0.5442	outlier: r=0.544 < 0.604
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-mountsinaiS/sub-032159/ses-001/anat/sub-032159_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiS	sub-032159	no	0.5659	outlier: r=0.566 < 0.604
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-ohsu/sub-032217/anat/sub-032217_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ohsu	sub-032217	no	0.6028	outlier: r=0.603 < 0.604
-/mnt/DataDrive2/macaque/data_preproc/macaque_mri/PRIME-DE_brainana_v3.1.0/site-uwo/sub-032187/ses-001/anat/sub-032187_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032187	no	0.5133	outlier: r=0.513 < 0.604
+file	site	sub	ses	used	r_with_first_pass	note
+site-amu/sub-032214/ses-001/anat/sub-032214_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-amu	sub-032214	ses-001	yes	0.8271	
+site-amu/sub-032215/ses-001/anat/sub-032215_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-amu	sub-032215	ses-001	yes	0.8364	
+site-amu/sub-032216/ses-001/anat/sub-032216_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-amu	sub-032216	ses-001	yes	0.8496	
+site-bordeaux/sub-m01/anat/sub-m01_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-bordeaux	sub-m01	n/a	yes	0.7561	
+site-bordeaux/sub-m02/anat/sub-m02_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-bordeaux	sub-m02	n/a	yes	0.7605	
+site-bordeaux/sub-m04/anat/sub-m04_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-bordeaux	sub-m04	n/a	yes	0.8066	
+site-bordeaux/sub-m05/anat/sub-m05_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-bordeaux	sub-m05	n/a	yes	0.7954	
+site-bordeaux/sub-m06/anat/sub-m06_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-bordeaux	sub-m06	n/a	yes	0.8157	
+site-bordeaux/sub-m07/anat/sub-m07_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-bordeaux	sub-m07	n/a	yes	0.8233	
+site-bordeaux/sub-m08/anat/sub-m08_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-bordeaux	sub-m08	n/a	yes	0.8190	
+site-bordeaux/sub-m09/anat/sub-m09_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-bordeaux	sub-m09	n/a	yes	0.8061	
+site-mcgill/sub-032207/anat/sub-032207_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mcgill	sub-032207	n/a	yes	0.7722	
+site-mcgill/sub-032208/anat/sub-032208_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mcgill	sub-032208	n/a	yes	0.7689	
+site-mountsinaiP/sub-032147/ses-001/anat/sub-032147_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiP	sub-032147	ses-001	yes	0.8275	
+site-mountsinaiP/sub-032150/ses-001/anat/sub-032150_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiP	sub-032150	ses-001	yes	0.8137	
+site-mountsinaiP/sub-032151/ses-001/anat/sub-032151_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiP	sub-032151	ses-001	yes	0.7107	
+site-mountsinaiP/sub-032152/ses-001/anat/sub-032152_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiP	sub-032152	ses-001	yes	0.8014	
+site-mountsinaiP/sub-032153/ses-001/anat/sub-032153_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiP	sub-032153	ses-001	yes	0.7710	
+site-mountsinaiS/sub-032157/ses-001/anat/sub-032157_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiS	sub-032157	ses-001	yes	0.6526	
+site-mountsinaiS/sub-032158/ses-001/anat/sub-032158_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiS	sub-032158	ses-001	yes	0.6072	
+site-newcastle/sub-032097/ses-002/anat/sub-032097_ses-002_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032097	ses-002	yes	0.8245	
+site-newcastle/sub-032100/ses-003/anat/sub-032100_ses-003_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032100	ses-003	yes	0.8252	
+site-newcastle/sub-032102/ses-002/anat/sub-032102_ses-002_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032102	ses-002	yes	0.8058	
+site-newcastle/sub-032104/ses-003/anat/sub-032104_ses-003_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032104	ses-003	yes	0.8263	
+site-newcastle/sub-032105/ses-001/anat/sub-032105_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032105	ses-001	yes	0.7609	
+site-newcastle/sub-032110/ses-001/anat/sub-032110_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032110	ses-001	yes	0.8303	
+site-ohsu/sub-032218/anat/sub-032218_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ohsu	sub-032218	n/a	yes	0.6301	
+site-princeton/sub-032144/ses-001/anat/sub-032144_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-princeton	sub-032144	ses-001	yes	0.6336	
+site-princeton/sub-032145/ses-001/anat/sub-032145_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-princeton	sub-032145	ses-001	yes	0.6198	
+site-sbri/sub-032309/ses-001/anat/sub-032309_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-sbri	sub-032309	ses-001	yes	0.8062	
+site-sbri/sub-032310/ses-001/anat/sub-032310_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-sbri	sub-032310	ses-001	yes	0.8113	
+site-sbri/sub-032311/ses-001/anat/sub-032311_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-sbri	sub-032311	ses-001	yes	0.8354	
+site-ucdavis/sub-032125/ses-001/anat/sub-032125_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032125	ses-001	yes	0.8262	
+site-ucdavis/sub-032126/ses-001/anat/sub-032126_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032126	ses-001	yes	0.8384	
+site-ucdavis/sub-032127/ses-001/anat/sub-032127_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032127	ses-001	yes	0.8522	
+site-ucdavis/sub-032128/ses-001/anat/sub-032128_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032128	ses-001	yes	0.8545	
+site-ucdavis/sub-032129/ses-001/anat/sub-032129_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032129	ses-001	yes	0.8407	
+site-ucdavis/sub-032130/ses-001/anat/sub-032130_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032130	ses-001	yes	0.7970	
+site-ucdavis/sub-032131/ses-001/anat/sub-032131_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032131	ses-001	yes	0.8528	
+site-ucdavis/sub-032132/ses-001/anat/sub-032132_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032132	ses-001	yes	0.8631	
+site-ucdavis/sub-032133/ses-001/anat/sub-032133_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032133	ses-001	yes	0.8558	
+site-ucdavis/sub-032134/ses-001/anat/sub-032134_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032134	ses-001	yes	0.8603	
+site-ucdavis/sub-032135/ses-001/anat/sub-032135_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032135	ses-001	yes	0.8305	
+site-ucdavis/sub-032136/ses-001/anat/sub-032136_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032136	ses-001	yes	0.8489	
+site-ucdavis/sub-032137/ses-001/anat/sub-032137_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032137	ses-001	yes	0.8539	
+site-ucdavis/sub-032138/ses-001/anat/sub-032138_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032138	ses-001	yes	0.8623	
+site-ucdavis/sub-032139/ses-001/anat/sub-032139_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032139	ses-001	yes	0.8596	
+site-ucdavis/sub-032140/ses-001/anat/sub-032140_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032140	ses-001	yes	0.8803	
+site-ucdavis/sub-032141/ses-001/anat/sub-032141_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032141	ses-001	yes	0.8288	
+site-ucdavis/sub-032142/ses-001/anat/sub-032142_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032142	ses-001	yes	0.8320	
+site-ucdavis/sub-032143/ses-001/anat/sub-032143_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ucdavis	sub-032143	ses-001	yes	0.8129	
+site-uminn/sub-032123/ses-001/anat/sub-032123_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uminn	sub-032123	ses-001	yes	0.6970	
+site-uwo/sub-032186/ses-001/anat/sub-032186_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032186	ses-001	yes	0.7026	
+site-uwo/sub-032188/ses-001/anat/sub-032188_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032188	ses-001	yes	0.7740	
+site-uwo/sub-032189/ses-001/anat/sub-032189_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032189	ses-001	yes	0.6895	
+site-uwo/sub-032190/ses-001/anat/sub-032190_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032190	ses-001	yes	0.6927	
+site-uwo/sub-032191/ses-001/anat/sub-032191_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032191	ses-001	yes	0.7045	
+site-uwo/sub-032192/ses-001/anat/sub-032192_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032192	ses-001	yes	0.6325	
+site-uwo/sub-032194/ses-001/anat/sub-032194_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032194	ses-001	yes	0.7169	
+site-uwo/sub-032195/ses-001/anat/sub-032195_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032195	ses-001	yes	0.7228	
+site-uwo/sub-032197/ses-001/anat/sub-032197_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032197	ses-001	yes	0.7099	
+site-ecnu/sub-032211/ses-001/anat/sub-032211_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ecnu	sub-032211	ses-001	no	nan	badQC / excluded / T2w QC failed
+site-newcastle/sub-032106/ses-001/anat/sub-032106_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032106	ses-001	no	nan	badQC / excluded / T2w QC failed
+site-newcastle/sub-032107/ses-001/anat/sub-032107_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032107	ses-001	no	nan	badQC / excluded / T2w QC failed
+site-newcastle/sub-032108/ses-001/anat/sub-032108_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032108	ses-001	no	nan	badQC / excluded / T2w QC failed
+site-newcastle/sub-032109/ses-001/anat/sub-032109_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-newcastle	sub-032109	ses-001	no	nan	badQC / excluded / T2w QC failed
+site-uminn/sub-032122/ses-001/anat/sub-032122_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uminn	sub-032122	ses-001	no	nan	badQC / excluded / T2w QC failed
+site-uwo/sub-032193/ses-001/anat/sub-032193_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032193	ses-001	no	nan	badQC / excluded / T2w QC failed
+site-uwo/sub-032196/ses-001/anat/sub-032196_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032196	ses-001	no	nan	badQC / excluded / T2w QC failed
+site-amu/sub-032213/ses-001/anat/sub-032213_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-amu	sub-032213	ses-001	no	0.4674	outlier: r=0.467 < 0.604
+site-bordeaux/sub-m03/anat/sub-m03_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-bordeaux	sub-m03	n/a	no	0.5784	outlier: r=0.578 < 0.604
+site-mountsinaiS/sub-032155/ses-001/anat/sub-032155_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiS	sub-032155	ses-001	no	0.5950	outlier: r=0.595 < 0.604
+site-mountsinaiS/sub-032156/ses-001/anat/sub-032156_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiS	sub-032156	ses-001	no	0.5442	outlier: r=0.544 < 0.604
+site-mountsinaiS/sub-032159/ses-001/anat/sub-032159_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-mountsinaiS	sub-032159	ses-001	no	0.5659	outlier: r=0.566 < 0.604
+site-ohsu/sub-032217/anat/sub-032217_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-ohsu	sub-032217	n/a	no	0.6028	outlier: r=0.603 < 0.604
+site-uwo/sub-032187/ses-001/anat/sub-032187_ses-001_run-1_space-NMT2Sym_desc-preproc_T2w.nii.gz	site-uwo	sub-032187	ses-001	no	0.5133	outlier: r=0.513 < 0.604

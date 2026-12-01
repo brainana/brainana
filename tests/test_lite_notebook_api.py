@@ -524,3 +524,42 @@ def test_every_offered_template_resolves(template):
     from nhp_mri_prep.utils.templates import resolve_template
 
     assert Path(resolve_template(f"{template}:res-05")).is_file()
+
+
+def _notebook_zoo_path_fn(listing: list[str]):
+    """``_lite_template_zoo_paths`` from the notebook, with ``git ls-tree`` faked as ``listing``."""
+    import types
+
+    class _FakeSubprocess:
+        @staticmethod
+        def run(*_args, **_kwargs):
+            return types.SimpleNamespace(stdout="\n".join(listing))
+
+    # Top-level constants and defs only (no imports, so nothing with side effects runs);
+    # two passes so a def whose default names a later constant still binds.
+    ns: dict = {"Path": Path}
+    nodes = [
+        n
+        for src in _code_cells()
+        for n in ast.parse(src).body
+        if isinstance(n, (ast.Assign, ast.FunctionDef))
+    ]
+    for _ in range(2):
+        for node in nodes:
+            try:
+                exec(compile(ast.Module(body=[node], type_ignores=[]), "notebook", "exec"), ns)
+            except Exception:
+                continue
+    ns["subprocess"] = _FakeSubprocess
+    return ns["_lite_template_zoo_paths"]
+
+
+@pytest.mark.parametrize("template", OFFERED_TEMPLATES)
+def test_lite_fetches_the_t1w_template_not_t2w(template):
+    """Lite fetches the T1w brain template only; the T2w ``*_T2w_brain`` files sharing the
+    ``_brain.nii.gz`` suffix must not be pulled into the sparse checkout."""
+    listing = [str(p.relative_to(REPO)) for p in TEMPLATE_ZOO.rglob("*") if p.is_file()]
+    paths = _notebook_zoo_path_fn(listing)(REPO, template, "res-05")
+
+    assert f"template_zoo/template/{template}/tpl-{template}_res-05_T1w_brain.nii.gz" in paths
+    assert not [p for p in paths if "_T2w" in Path(p).name], paths

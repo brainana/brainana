@@ -80,7 +80,7 @@ ARM1–ARM6 (`ref <https://doi.org/10.1016/j.neuroimage.2021.117997>`__)
    * ARM merges `CHARM <https://afni.nimh.nih.gov/pub/dist/doc/htmldoc/nonhuman/macaque_tempatl/atlas_charm.html>`_ for cortical regions
      and `SARM <https://afni.nimh.nih.gov/pub/dist/doc/htmldoc/nonhuman/macaque_tempatl/atlas_sarm.html>`_ for subcortical regions.
    * Six levels of parcellation granularity are available (1 = coarsest, 6 = finest).
-   * Brainana performs individual ARM2 parcellations for T1w data.
+   * Brainana performs individual ARM2 parcellations on the T1w, or on the T2w for subjects without a T1w.
 
 Retinotopy (`ref <https://doi.org/10.1523/JNEUROSCI.0569-17.2017>`__)
    Group-average polar angle and eccentricity maps for mapping visual field

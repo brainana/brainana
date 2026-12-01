@@ -204,6 +204,9 @@ RUN apt-get update && \
       libfontconfig1 \
       libfreetype6 \
       libgl1 \
+      # Mesa DRI drivers (swrast/llvmpipe): VTK/surfplot render under Xvfb; xvfb only \
+      # Recommends it, and --no-install-recommends would otherwise drop it. \
+      libgl1-mesa-dri \
       libglw1-mesa \
       libglu1-mesa \
       libgomp1 \
