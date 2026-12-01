@@ -472,12 +472,6 @@ def create_grid_mri_image(
                 f"{underlay.shape[:3]}; the outline must be on the underlay's grid."
             )
 
-    # Create figure with dynamic size based on number of perspectives
-    num_rows = len(perspectives)
-    fig = plt.figure(
-        figsize=(num_cols * figsize_per_col[0], num_rows * figsize_per_col[1])
-    )
-
     # Calculate consistent value range for underlay if not provided
     if underlay_vmin is None or underlay_vmax is None:
         # Use percentile-based scaling to avoid outliers
@@ -498,6 +492,37 @@ def create_grid_mri_image(
         if name in all_orientations
     ]
     orientation_names = [name.capitalize() for name in perspectives]
+
+    # Rotation of each row's slice (so A/S is at the top) and its on-screen size in mm.
+    vox = np.asarray(voxel_sizes[:3] if voxel_sizes is not None else (1.0, 1.0, 1.0))
+    row_rotation, row_h_mm, row_w_mm = [], [], []
+    for orient_name, orient_info in selected_orientations:
+        a0, a1 = orient_info.get("shown_axes", (0, 1))
+        rotation = 0
+        if has_file_path and orientation_code is not None:
+            rotation = _get_rotation_for_perspective(
+                orient_name, orientation_code, (a0, a1)
+            )
+        h_mm, w_mm = underlay.shape[a0] * vox[a0], underlay.shape[a1] * vox[a1]
+        if rotation in (1, 3):
+            h_mm, w_mm = w_mm, h_mm
+        row_rotation.append(rotation)
+        row_h_mm.append(h_mm)
+        row_w_mm.append(w_mm)
+
+    num_rows = len(selected_orientations)
+    if num_rows > 1:
+        # One mm scale for every row: each row is as tall as its slice in mm and every
+        # column as wide as the widest slice (figsize_per_col[0] inches), so a millimetre
+        # is the same size on screen in every panel.
+        inch_per_mm = figsize_per_col[0] / max(row_w_mm)
+        fig = plt.figure(
+            figsize=(num_cols * figsize_per_col[0], sum(row_h_mm) * inch_per_mm)
+        )
+        grid = fig.add_gridspec(num_rows, num_cols, height_ratios=row_h_mm)
+    else:
+        fig = plt.figure(figsize=(num_cols * figsize_per_col[0], figsize_per_col[1]))
+        grid = fig.add_gridspec(max(num_rows, 1), num_cols)
 
     # Collect labels for legend (only from first slice)
     all_overlay_labels = []
@@ -536,13 +561,7 @@ def create_grid_mri_image(
         return slice_data
 
     for row, (orient_name, orient_info) in enumerate(selected_orientations):
-        # Calculate rotation needed to orient slice correctly
-        rotation = 0
-        if has_file_path and orientation_code is not None:
-            shown_axes = orient_info.get("shown_axes", (0, 1))
-            rotation = _get_rotation_for_perspective(
-                orient_name, orientation_code, shown_axes
-            )
+        rotation = row_rotation[row]
 
         # Calculate slice indices with margin
         max_dim = orient_info["max_dim"]
@@ -563,7 +582,7 @@ def create_grid_mri_image(
             aspect = 1.0 / aspect if aspect != 0 else 1.0
 
         for col, slice_idx in enumerate(slice_indices):
-            ax = plt.subplot(num_rows, num_cols, row * num_cols + col + 1)
+            ax = fig.add_subplot(grid[row, col])
 
             # Get the slices
             underlay_slice = orient_info["slice_func"](slice_idx)

@@ -142,6 +142,27 @@ def test_rows_are_axial_sagittal_coronal(tmp_path, monkeypatch):
     assert labels == ["Z", "X", "Y"]
 
 
+def test_panels_share_one_mm_scale(tmp_path, monkeypatch):
+    """A mm of brain is the same size on screen in every row (axial was drawn smaller)."""
+    from matplotlib.figure import Figure
+
+    saved = {}
+    monkeypatch.setattr(Figure, "savefig", lambda fig, *a, **k: saved.setdefault("fig", fig))
+    subj = tmp_path / "sub-01"
+    _fake_subject(subj)
+    create_surf_recon_tissue_seg_qc(subj, tmp_path / "out.png", num_slices=2)
+    fig = saved["fig"]
+    fig.canvas.draw()
+    scales = []
+    for ax in fig.axes[::2]:  # first column, one per row
+        bbox = ax.get_window_extent()
+        (x0, x1), (y0, y1) = ax.get_xlim(), ax.get_ylim()
+        aspect = ax.get_aspect()  # vertical mm per horizontal mm of one voxel step
+        # Pixels per horizontal voxel; the displayed box is the smaller fit of width/height.
+        scales.append(min(bbox.width / (x1 - x0), bbox.height / ((y1 - y0) * aspect)))
+    assert max(scales) / min(scales) < 1.03, scales
+
+
 def test_missing_surface_returns_empty(tmp_path):
     subj = tmp_path / "sub-01"
     _fake_subject(subj)

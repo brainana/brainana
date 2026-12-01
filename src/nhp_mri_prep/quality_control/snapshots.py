@@ -1214,7 +1214,7 @@ def create_surf_recon_tissue_seg_qc(
     """
     margin = 3  # voxels kept around the brain bounding box
     trim = 0.15  # slices span the brain extent minus this fraction at each end
-    panel_h = 2.6  # inches per panel row
+    panel_h = 2.6  # inches for the shortest panel row
     title_h = 0.4  # inches above the panels, for the legend
     target_width_px = 2400
 
@@ -1261,13 +1261,21 @@ def create_surf_recon_tissue_seg_qc(
         hi = np.array([x.max() for x in nz])
         vmin, vmax = np.percentile(vol[mask], SURF_T1W_WINDOW_PCT)
 
-        # Every panel gets the same box; size it for the widest row (width / height in mm).
+        # One mm scale for every panel: each row is as tall as its plane's vertical extent,
+        # every column as wide as the widest horizontal extent; the shortest row is panel_h.
         extent = (hi - lo + 1 + 2 * margin) * zooms
-        max_aspect = max(extent[h] / extent[v] for h, v in _IN_PLANE)
-        fig_w = panel_h * max_aspect * num_slices
-        fig_h = panel_h * 3 + title_h
+        row_mm = [extent[_IN_PLANE[a][1]] for a in _ROW_AXES]
+        col_mm = max(extent[_IN_PLANE[a][0]] for a in _ROW_AXES)
+        inch_per_mm = panel_h / min(row_mm)
+        fig_w = col_mm * inch_per_mm * num_slices
+        fig_h = sum(row_mm) * inch_per_mm + title_h
         fig, axes = plt.subplots(
-            3, num_slices, figsize=(fig_w, fig_h), squeeze=False, facecolor="black"
+            3,
+            num_slices,
+            figsize=(fig_w, fig_h),
+            squeeze=False,
+            facecolor="black",
+            gridspec_kw={"height_ratios": row_mm},
         )
 
         for row, ax_i in enumerate(_ROW_AXES):

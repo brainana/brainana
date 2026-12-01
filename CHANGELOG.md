@@ -30,7 +30,8 @@ New segmentation models change every brain mask, segmentation and atlas map; re-
 
 ### Changed
 
-- **Surface reconstruction QC figure** (`desc-surfReconTissueSeg`): white (blue) and pial (red) outlines are now drawn on slices spread across each brain and cropped to it, so no panel is empty. Rows are axial, sagittal, coronal, as in the other QC figures. Connectome Workbench is no longer needed.
+- **Surface reconstruction QC figure** (`desc-surfReconTissueSeg`): white (blue) and pial (red) outlines are now drawn on slices spread across each brain and cropped to it, so no panel is empty. Rows are axial, sagittal, coronal, as in the other QC figures.
+- **Volume QC figures with several rows** (e.g. brain mask, registration, surface reconstruction) draw every row at the same scale, so a slice's size on screen reflects its size in the brain. Before, a row whose slice was taller than wide (usually axial) was drawn smaller. Connectome Workbench is no longer needed.
 - **New T1w segmentation models**, trained on refreshed, checked labels from more sites and ages (including newborn macaques). On held-out scans the parcellation is more accurate (mean Dice 0.80 → 0.84) and the brain mask slightly so. Segmentations differ from earlier releases; do not mix them in one analysis.
 - **Smaller model files**: the shipped segmentation models hold only the network weights (7.6 MB instead of 22.6 MB each). They can still be fine-tuned.
 - **Model training** (`fastsurfer_nn`):
