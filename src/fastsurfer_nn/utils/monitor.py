@@ -6,7 +6,7 @@ Writes into ``<LOG_DIR>/monitor/``:
     {"type": "iter", "time", "epoch", "iter", "iters", "step", "loss", "loss_ce",
      "loss_dice", "lr", "data_s", "step_s", "img_per_s", "gpu_mem_gb", "gpu_util"}
     {"type": "epoch", "time", "epoch", "train_loss", "train_dice", "val_loss",
-     "val_dice", "val_dice_2d", "per_class": {name: dice}, "per_site": {site: dice},
+     "val_dice", "val_dice_pooled", "per_class": {name: dice}, "per_site": {site: dice},
      "per_subject": {subject: dice}, "lr", "epoch_s", "train_s", "val_s", "best", "data_wait_frac"}
     {"type": "event", "time", "message"}
 * ``status.json`` - current state, rewritten atomically (state, pid, host, epoch, iter, eta_s,

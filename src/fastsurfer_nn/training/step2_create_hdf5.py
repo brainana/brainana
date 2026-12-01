@@ -245,6 +245,50 @@ def _delete_samples_not_in_filter(datasets, subject_filter):
     return num_to_delete
 
 
+def _subjects_in(subjects_ds) -> set:
+    return {str(s.decode("utf-8") if isinstance(s, bytes) else s).strip() for s in subjects_ds[:]}
+
+
+def _drop_stale_and_filtered(datasets, grp, sources, all_image_files, image_files, label_dir,
+                             subject_filter):
+    """Clean an existing HDF5 group before (re)processing; returns the image files to process.
+
+    * stale: a subject whose image/label file changed since it was written (``sources``
+      signature) is deleted and queued again - only if it is still in ``subject_filter``.
+    * filtered: slices of subjects no longer in ``subject_filter`` (e.g. moved to the other
+      split) are deleted.
+    ``sources`` (and the group's "sources" attribute) keeps only subjects still in the file.
+    """
+    def stem(f):
+        return f.name.replace(".nii.gz", "").strip()
+
+    stale = set()
+    for image_file in all_image_files:
+        name = stem(image_file)
+        if name in sources and sources[name] != _source_signature(image_file, label_dir):
+            stale.add(name)
+    if subject_filter is not None:
+        stale &= set(subject_filter)
+    if stale:
+        print(f"  {len(stale)} subject(s) changed since they were written; reprocessing: "
+              f"{sorted(stale)[:5]}{' ...' if len(stale) > 5 else ''}")
+        _delete_samples_not_in_filter(datasets, _subjects_in(datasets[4]) - stale)
+        image_files = image_files + [f for f in all_image_files
+                                     if stem(f) in stale and f not in image_files]
+
+    if subject_filter is not None and datasets[0].shape[0] > 0:
+        num_deleted = _delete_samples_not_in_filter(datasets, subject_filter)
+        if num_deleted > 0:
+            print(f"✓ Cleaned up {num_deleted} samples not in subject_filter")
+
+    present = _subjects_in(datasets[4])
+    for name in list(sources):
+        if name not in present:
+            del sources[name]
+    grp.attrs["sources"] = json.dumps(sources)
+    return image_files
+
+
 def _append_to_datasets(datasets, result, subject_name):
     """Append processed subject data to HDF5 datasets."""
     images_ds, labels_ds, weights_ds, zooms_ds, subjects_ds = datasets
@@ -750,30 +794,10 @@ def create_hdf5_dataset(
         output_hdf5, target_size, preprocess_params
     )
 
-    # For mixed mode, track which (subject, plane) combinations are already processed
-    if plane == "mixed" and already_processed:
-        # Load existing subject-plane pairs from HDF5
-        with _safe_open_hdf5(output_hdf5, "r") as hf_check:
-            if str(target_size) in hf_check and "subject" in hf_check[str(target_size)]:
-                # For mixed mode, we can't easily track which planes are done per subject
-                # So we'll just check if subject exists (conservative approach)
-                existing_subjects = set(
-                    str(s.decode("utf-8") if isinstance(s, bytes) else s).strip()
-                    for s in hf_check[str(target_size)]["subject"][:]
-                )
-                original_count = len(image_files)
-                image_files = [
-                    img
-                    for img in image_files
-                    if img.name.replace(".nii.gz", "").strip() not in existing_subjects
-                ]
-                print(
-                    f"Filtered: {original_count} → {len(image_files)} subjects remaining (mixed mode)"
-                )
-                if len(image_files) == 0:
-                    print("✅ All subjects already processed!")
-                    return
-    elif already_processed:
+    # Subjects already in the file are not processed again (in mixed mode a subject counts as
+    # done once any of its planes is written). Stale sources and subjects no longer in the split
+    # are cleaned up below, before deciding whether anything is left to do.
+    if already_processed:
         original_count = len(image_files)
         image_files = [
             img
@@ -781,11 +805,7 @@ def create_hdf5_dataset(
             if img.name.replace(".nii.gz", "").strip() not in already_processed
         ]
         print(f"Filtered: {original_count} → {len(image_files)} subjects remaining")
-        if len(image_files) == 0:
-            print("✅ All subjects already processed!")
-            return
 
-    total_subjects = len(image_files)
     num_samples_written = 0
 
     # Use safe file opening with retry logic
@@ -842,25 +862,13 @@ def create_hdf5_dataset(
         # subjects whose sources changed are removed and processed again, so an HDF5 never
         # mixes slices from an old and a new label/image version.
         sources = json.loads(grp.attrs.get("sources", "{}"))
-        stale = set()
-        for image_file in all_image_files:
-            name = image_file.name.replace(".nii.gz", "").strip()
-            if name in sources and sources[name] != _source_signature(image_file, label_dir):
-                stale.add(name)
-        if stale:
-            print(f"  {len(stale)} subject(s) changed since they were written; reprocessing: "
-                  f"{sorted(stale)[:5]}{' ...' if len(stale) > 5 else ''}")
-            keep = (subject_filter or set(sources)) - stale
-            _delete_samples_not_in_filter(datasets, keep)
-            image_files = image_files + [f for f in all_image_files
-                                         if f.name.replace(".nii.gz", "").strip() in stale
-                                         and f not in image_files]
-
-        # Delete samples not in subject_filter if filter is provided and file exists
-        if file_mode == "a" and subject_filter is not None and images_ds.shape[0] > 0:
-            num_deleted = _delete_samples_not_in_filter(datasets, subject_filter)
-            if num_deleted > 0:
-                print(f"✓ Cleaned up {num_deleted} samples not in subject_filter")
+        image_files = _drop_stale_and_filtered(datasets, grp, sources, all_image_files,
+                                               image_files, label_dir, subject_filter)
+        if not image_files:
+            print("✅ All subjects already processed!" if file_mode == "a"
+                  else "⚠️  No subjects to process")
+            return
+        total_subjects = len(image_files)
 
         # Build process args: for mixed mode, process each subject for all planes
         process_args = []

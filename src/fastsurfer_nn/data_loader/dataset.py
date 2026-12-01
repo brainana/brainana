@@ -13,6 +13,7 @@
 # limitations under the License.
 
 # IMPORTS
+import os
 from collections.abc import Callable, Sequence
 
 import h5py
@@ -163,8 +164,13 @@ class SliceDataset(Dataset):
         scale_factor [2] float32 = 1 / zoom (FastSurferVINN input)
         subject      int index into ``self.subjects``
 
-    The HDF5 file is opened lazily once per worker process with a small chunk cache
-    (``cache_mb``), so several workers do not multiply a large cache in RAM.
+    The HDF5 file is opened lazily once per process with a small chunk cache (``cache_mb``),
+    so several workers do not multiply a large cache in RAM. The handle remembers the pid that
+    opened it: a worker forked after the main process read an item (e.g. the trainer's snapshot
+    slices) opens its own handle instead of sharing the parent's.
+
+    With a CPU transform, "Gaussian" in DATA.AUG jitters the scale factor with probability
+    DATA.AUG_PROBABILITIES.Gaussian (as the GPU path does).
     """
 
     def __init__(self, dataset_path: str, cfg: yacs.config.CfgNode,
@@ -173,9 +179,11 @@ class SliceDataset(Dataset):
         self.max_size = cfg.DATA.PADDED_SIZE
         self.rescale = float(cfg.DATA.PREPROCESSING.RESCALE)
         self.cpu_transform = cpu_transform
-        self.scale_jitter = cpu_transform is not None and "Gaussian" in cfg.DATA.AUG
+        self.scale_jitter_p = (float(cfg.DATA.AUG_PROBABILITIES.Gaussian)
+                               if cpu_transform is not None and "Gaussian" in cfg.DATA.AUG else 0.0)
         self.cache_bytes = int(cache_mb) * 1024**2
         self._hdf5_file = None
+        self._hdf5_pid = None
 
         self.index = []  # (size, idx)
         subjects = []
@@ -202,9 +210,11 @@ class SliceDataset(Dataset):
         return len(self.index)
 
     def _file(self):
-        if self._hdf5_file is None:
+        if self._hdf5_file is None or self._hdf5_pid != os.getpid():
+            # a handle inherited through fork is not closed here: it belongs to the parent
             self._hdf5_file = h5py.File(self.dataset_path, "r", rdcc_nbytes=self.cache_bytes,
                                         rdcc_nslots=10007)
+            self._hdf5_pid = os.getpid()
         return self._hdf5_file
 
     def _pad(self, a: np.ndarray) -> np.ndarray:
@@ -255,12 +265,12 @@ class SliceDataset(Dataset):
         label_t = torch.squeeze(out["label"].data).to(torch.uint8)
         weight_t = torch.squeeze(out["weight"].data).float()
         scale = scale * s
-        if self.scale_jitter:
+        if self.scale_jitter_p > 0 and np.random.rand() < self.scale_jitter_p:
             scale = np.maximum(scale + np.random.randn() * 0.1, 0.1)
         return image, label_t, weight_t, scale
 
     def __del__(self):
-        if getattr(self, "_hdf5_file", None) is not None:
+        if getattr(self, "_hdf5_file", None) is not None and self._hdf5_pid == os.getpid():
             try:
                 self._hdf5_file.close()
             except Exception:

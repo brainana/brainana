@@ -99,7 +99,7 @@ TRAIN:
   SNAPSHOT_SLICES: 4
   MONITOR: true
   NUM_WORKERS: 3
-  PRETRAINED_MODEL: /home/star/github/brainana/src/fastsurfer_nn/pretrained_model/T1w_seg-ARM2_sagittal.pkl
+  PRETRAINED_MODEL: T1w_seg-ARM2_sagittal.pkl
 OPTIMIZER:
   OPTIMIZING_METHOD: adamW
   BASE_LR: 0.001

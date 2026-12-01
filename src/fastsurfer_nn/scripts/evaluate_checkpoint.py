@@ -41,6 +41,7 @@ if str(_src) not in sys.path:
 
 from fastsurfer_nn.utils.checkpoint import extract_atlas_metadata  # noqa: E402
 from fastsurfer_nn.utils.constants import PRETRAINED_MODEL_DIR  # noqa: E402
+from fastsurfer_nn.utils.subjects import read_age_bins, site_of  # noqa: E402
 
 log = logging.getLogger("evaluate")
 
@@ -185,7 +186,7 @@ def main() -> None:
         if ref.shape != pred.shape:
             log.error(f"{name}: prediction {pred.shape} vs label {ref.shape}; skipped")
             continue
-        site = name.split("_", 1)[0]
+        site = site_of(name)
         d = dice_per_label(pred, ref, labels)
         for labid, (dv, vr, vp) in d.items():
             rows.append(dict(subject=name, site=site, label=labid, dice=dv, voxels_label=vr, voxels_pred=vp))
@@ -215,20 +216,13 @@ def main() -> None:
     per_subject = pd.DataFrame(subj_rows)
     reg = per_label.groupby(["subject", "region"])["dice"].mean().unstack()
     per_subject = per_subject.merge(reg, left_on="subject", right_index=True, how="left")
+    per_subject["age_bin"] = per_subject["subject"].map(
+        read_age_bins(args.data_dir / "age_bins.tsv" if args.data_dir else None)).fillna("n/a")
     per_label.to_csv(args.out / "per_label.tsv", sep="\t", index=False)
     per_subject.to_csv(args.out / "per_subject.tsv", sep="\t", index=False)
     by_site = per_subject.drop(columns=["subject"]).groupby("site").mean(numeric_only=True)
     by_site.insert(0, "n", per_subject.groupby("site").size())
     by_site.to_csv(args.out / "per_site.tsv", sep="\t")
-    ages = {}
-    ab = (args.data_dir / "age_bins.tsv") if args.data_dir else None
-    if ab is not None and ab.exists():
-        for line in ab.read_text().splitlines()[1:]:
-            parts = line.split("\t")
-            if len(parts) >= 3:
-                ages[parts[0]] = parts[2]
-    per_subject["age_bin"] = per_subject["subject"].map(ages).fillna("n/a")
-    per_subject.to_csv(args.out / "per_subject.tsv", sep="\t", index=False)
     by_name = per_label.groupby(["region", "name", "hemi"])["dice"].agg(["mean", "std", "min"])
     by_name.to_csv(args.out / "per_structure.tsv", sep="\t")
 

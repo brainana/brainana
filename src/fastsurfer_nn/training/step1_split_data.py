@@ -22,14 +22,7 @@ from fastsurfer_nn.utils.config_utils import (
     load_yaml_config,
     get_paths_from_config,
 )
-
-
-def animal_key(stem: str) -> str:
-    """'site-ohsu_sub-032217_ses-002_run-1_T1w' -> 'site-ohsu_sub-032217'."""
-    parts = stem.split("_")
-    sub = next((p for p in parts if p.startswith("sub-")), parts[0])
-    site = parts[0] if parts[0].startswith("site-") else ""
-    return f"{site}_{sub}" if site else sub
+from fastsurfer_nn.utils.subjects import animal_key
 
 
 def split_data(data_dir, val_split=0.2, seed=42, min_train_subjects=5, force=False):

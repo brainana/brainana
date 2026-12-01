@@ -216,9 +216,8 @@ def test_checkpoint_round_trip_epoch_and_state(tmp_path):
     model = torch.nn.Conv2d(1, 2, 1)
     opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
     state = {"best_epoch": 3, "wait_count": 2, "history": []}
-    cp.save_checkpoint(tmp_path, 5, 0.81, 1, cfg, model, opt, extra_state=state,
+    cp.save_checkpoint(tmp_path, 5, 0.81, cfg, model, opt, extra_state=state,
                        provenance={"git_commit": "x"})
-    paths = cp.get_checkpoint_path(tmp_path.parent / tmp_path.name / "..", None)
     ck = sorted(tmp_path.glob("Epoch_*"))[-1]
     epoch, best, st = cp.restore_model_state_from_checkpoint(ck, model, opt)
     assert (epoch, best, st["best_epoch"], st["wait_count"]) == (5, 0.81, 3, 2)
@@ -226,7 +225,6 @@ def test_checkpoint_round_trip_epoch_and_state(tmp_path):
     assert meta["contrast"] == "T2w"
     assert len(meta["bilateral_dense_to_sagittal_dense"]) == 71
     assert meta["provenance"]["git_commit"] == "x"
-    del paths
 
 
 def test_legacy_checkpoint_epoch_is_corrected(tmp_path):
@@ -255,8 +253,11 @@ def test_missing_pretrained_raises(tmp_path):
 
     with pytest.raises(FileNotFoundError):
         resolve_pretrained(str(tmp_path / "nope" / "missing.pkl"))
-    # a stale directory with a known file name falls back to PRETRAINED_MODEL_DIR
-    assert resolve_pretrained("/old/place/T1w_seg-ARM2_coronal.pkl").exists()
+    # a bare file name means the shipped model in PRETRAINED_MODEL_DIR ...
+    assert resolve_pretrained("T1w_seg-ARM2_coronal.pkl").exists()
+    # ... but a path with a directory must exist as given (no silent fallback)
+    with pytest.raises(FileNotFoundError):
+        resolve_pretrained("/old/place/T1w_seg-ARM2_coronal.pkl")
 
 
 # ----------------------------------------------------------------------------- split

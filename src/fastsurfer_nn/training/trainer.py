@@ -20,20 +20,23 @@ What happens per epoch:
   select   - TRAIN.SELECTION_METRIC (default val_dice = mean per-subject foreground Dice)
              picks Best_training_state.pkl AND drives early stopping (one criterion)
   record   - monitor/metrics.jsonl + status.json + snapshot PNG (live dashboard),
-             training_metrics.csv, logs/training.log, optional TensorBoard
+             logs/training.log
 
-Resume (TRAIN.RESUME) continues from the newest checkpoints/Epoch_*.pkl with optimizer,
-scheduler, early-stopping state and best score. Fine-tuning (TRAIN.FINE_TUNE +
-TRAIN.PRETRAINED_MODEL) loads weights only and FAILS if they cannot be loaded.
+A new run refuses an OUTPUT_DIR whose checkpoints/ already holds Epoch_*.pkl files. Resume
+(TRAIN.RESUME) continues from the newest of them with optimizer, scheduler, early-stopping
+state, best score, AMP grad scaler and the RNG streams (python, numpy, torch, CUDA, GPU
+augmentation, site-balanced sampler); a run that had already stopped early stays stopped.
+Fine-tuning (TRAIN.FINE_TUNE + TRAIN.PRETRAINED_MODEL) loads weights only and FAILS if they
+cannot be loaded.
 """
 
 from __future__ import annotations
 
 import contextlib
-import csv
 import hashlib
 import json
 import math
+import random
 import subprocess
 import time
 from pathlib import Path
@@ -41,11 +44,6 @@ from pathlib import Path
 import numpy as np
 import torch
 import yacs.config
-
-try:
-    from torch.utils.tensorboard import SummaryWriter
-except ImportError:  # tensorboard is optional; the monitor files are the primary log
-    SummaryWriter = None
 
 from fastsurfer_nn.atlas.atlas_manager import get_atlas_manager
 from fastsurfer_nn.data_loader import loader
@@ -59,25 +57,34 @@ from fastsurfer_nn.utils.constants import PRETRAINED_MODEL_DIR, REPO_ROOT
 from fastsurfer_nn.utils.gpu_utils import get_device
 from fastsurfer_nn.utils.lr_scheduler import get_lr_scheduler
 from fastsurfer_nn.utils.metrics import DiceAccumulator
-from fastsurfer_nn.utils.misc import update_num_steps
 from fastsurfer_nn.utils.monitor import TrainingMonitor
+from fastsurfer_nn.utils.subjects import read_age_bins, site_of
 
 logger = logging.getLogger(__name__)
 
 
 def resolve_pretrained(path: str) -> Path:
     """Pretrained checkpoint path. A bare file name (e.g. "T1w_seg-ARM2_coronal.pkl") means the
-    shipped model in PRETRAINED_MODEL_DIR; a stale directory also falls back there (warned)."""
+    shipped model in PRETRAINED_MODEL_DIR (or that file in the working directory); a path with
+    a directory must exist as given."""
     p = Path(path)
-    if p.exists():
+    if p.is_file():
         return p
-    alt = Path(PRETRAINED_MODEL_DIR) / p.name
-    if alt.exists():
-        if str(p.parent) not in ("", "."):  # a stale directory, not a bare file name
-            logger.warning(f"PRETRAINED_MODEL {path} not found; using {alt}")
-        return alt
-    raise FileNotFoundError(
-        f"TRAIN.PRETRAINED_MODEL not found: {path} (also looked for {alt})")
+    if p.name == str(path):  # bare file name
+        alt = Path(PRETRAINED_MODEL_DIR) / p.name
+        if alt.is_file():
+            return alt
+        raise FileNotFoundError(f"TRAIN.PRETRAINED_MODEL not found: {path} (looked in "
+                                f"the working directory and {PRETRAINED_MODEL_DIR})")
+    raise FileNotFoundError(f"TRAIN.PRETRAINED_MODEL not found: {path}")
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
 
 
 def git_commit() -> str:
@@ -92,17 +99,13 @@ def git_commit() -> str:
         return "unknown"
 
 
-def site_of(subject: str) -> str:
-    return subject.split("_", 1)[0] if subject.startswith("site-") else "unknown"
-
-
 class Trainer:
     def __init__(self, cfg: yacs.config.CfgNode, profile_iters: int = 0):
         self.cfg = cfg
         self.profile_iters = int(profile_iters)
         np.random.seed(cfg.RNG_SEED)
         torch.manual_seed(cfg.RNG_SEED)
-        deterministic = bool(getattr(cfg.TRAIN, "DETERMINISTIC", False))
+        deterministic = bool(cfg.TRAIN.DETERMINISTIC)
         torch.backends.cudnn.deterministic = deterministic
         torch.backends.cudnn.benchmark = not deterministic
         torch.backends.cuda.matmul.allow_tf32 = True
@@ -120,9 +123,9 @@ class Trainer:
         self.num_classes = cfg.MODEL.NUM_CLASSES
         self.plane = cfg.DATA.PLANE
         self.rescale = float(cfg.DATA.PREPROCESSING.RESCALE)
-        self.accum = max(1, int(getattr(cfg.TRAIN, "ACCUM_STEPS", 1)))
+        self.accum = max(1, int(cfg.TRAIN.ACCUM_STEPS))
 
-        amp = str(getattr(cfg.TRAIN, "AMP", "none")).lower()
+        amp = str(cfg.TRAIN.AMP).lower()
         if self.device.type != "cuda":
             amp = "none"
         if amp == "bf16" and not torch.cuda.is_bf16_supported():
@@ -146,24 +149,19 @@ class Trainer:
                     f"{len(self.class_names)} dense classes for plane {self.plane}")
 
         self.gpu_aug = None
-        if getattr(cfg.DATA, "AUG_DEVICE", "gpu") == "gpu" and cfg.DATA.AUG and "None" not in cfg.DATA.AUG:
+        if cfg.DATA.AUG_DEVICE == "gpu" and cfg.DATA.AUG and "None" not in cfg.DATA.AUG:
             gen = torch.Generator().manual_seed(int(cfg.RNG_SEED))
             self.gpu_aug = GpuAugment(cfg, generator=gen)
 
-        metric = getattr(cfg.TRAIN, "SELECTION_METRIC", "val_dice")
+        metric = cfg.TRAIN.SELECTION_METRIC
         if metric not in ("val_dice", "val_loss"):
             raise ValueError(f"TRAIN.SELECTION_METRIC must be val_dice or val_loss, not {metric}")
         self.metric = metric
         self.higher_is_better = metric == "val_dice"
-        self._summary_logged = False
+        self.pretrained_path: Path | None = None
         # optional per-subject groups for reporting (e.g. UNC age bins), written by the data prep
-        self.age_bin_of = {}
-        ab = Path(cfg.TRAINING_DATA_DIR) / "age_bins.tsv" if cfg.TRAINING_DATA_DIR else None
-        if ab is not None and ab.exists():
-            for line in ab.read_text().splitlines()[1:]:
-                parts = line.split("\t")
-                if len(parts) >= 3 and parts[2] != "n/a":
-                    self.age_bin_of[parts[0]] = parts[2]
+        self.age_bin_of = read_age_bins(
+            Path(cfg.TRAINING_DATA_DIR) / "age_bins.tsv" if cfg.TRAINING_DATA_DIR else None)
 
     # ------------------------------------------------------------------ setup helpers
     def _dense_rgb(self, am) -> np.ndarray:
@@ -186,12 +184,12 @@ class Trainer:
     def _config_summary(self) -> dict:
         c = self.cfg
         return {
-            "plane": c.DATA.PLANE, "contrast": getattr(c.DATA, "CONTRAST", ""),
+            "plane": c.DATA.PLANE, "contrast": c.DATA.CONTRAST,
             "classes": c.MODEL.NUM_CLASSES, "batch": c.TRAIN.BATCH_SIZE, "accum": self.accum,
             "epochs": c.TRAIN.NUM_EPOCHS, "lr": c.OPTIMIZER.BASE_LR,
             "scheduler": c.OPTIMIZER.LR_SCHEDULER, "optimizer": c.OPTIMIZER.OPTIMIZING_METHOD,
             "amp": str(self.amp_dtype).replace("torch.", "") if self.amp_dtype else "none",
-            "aug_device": getattr(c.DATA, "AUG_DEVICE", "gpu"),
+            "aug_device": c.DATA.AUG_DEVICE,
             "aug": self.gpu_aug.describe() if self.gpu_aug else ", ".join(c.DATA.AUG),
             "pretrained": Path(c.TRAIN.PRETRAINED_MODEL).name if c.TRAIN.FINE_TUNE else "",
             "selection": self.metric, "train_hdf5": c.DATA.PATH_HDF5_TRAIN,
@@ -220,7 +218,8 @@ class Trainer:
             "data_split_sha256_16": split_hash,
             "train_subjects": list(train_loader.dataset.subjects),
             "val_subjects": list(val_loader.dataset.subjects),
-            "pretrained": str(self.cfg.TRAIN.PRETRAINED_MODEL) if self.cfg.TRAIN.FINE_TUNE else "",
+            "pretrained": str(self.pretrained_path or ""),
+            "pretrained_sha256": sha256_file(self.pretrained_path) if self.pretrained_path else "",
         }
 
     def _autocast(self):
@@ -310,9 +309,6 @@ class Trainer:
                 self.monitor.status(state="training", epoch=epoch, iter=it + 1, iters=n_iter,
                                     eta_epoch_s=eta_epoch,
                                     eta_s=eta_epoch + self._epoch_eta(epoch))
-                if self.writer is not None:
-                    self.writer.add_scalar("Train/total_loss", vals[0], self.global_step)
-                    self.writer.add_scalar("Train/lr", lr, self.global_step)
                 logger.info(f"train epoch {epoch} iter {it + 1}/{n_iter} loss {vals[0]:.4f} "
                             f"(dice {vals[1]:.4f} ce {vals[2]:.4f}) lr {lr:.2e} "
                             f"{window / n_since:.3f}s/it data-wait {data_wait_window / max(window, 1e-9):.0%}")
@@ -366,7 +362,7 @@ class Trainer:
         }
 
     def _snapshot_batch(self, ds):
-        k = int(getattr(self.cfg.TRAIN, "SNAPSHOT_SLICES", 4))
+        k = int(self.cfg.TRAIN.SNAPSHOT_SLICES)
         picks, titles = [], []
         for s in range(min(k, len(ds.subjects))):
             idx = np.nonzero(ds.subject_of == s)[0]
@@ -402,7 +398,7 @@ class Trainer:
             "data_wait_frac": float(wait.sum() / (wait + comp).sum()),
             "img_per_s": float(self.cfg.TRAIN.BATCH_SIZE / (wait + comp).mean()),
             "workers": int(self.cfg.DATA_LOADER.NUM_WORKERS),
-            "aug_device": getattr(self.cfg.DATA, "AUG_DEVICE", "gpu"),
+            "aug_device": self.cfg.DATA.AUG_DEVICE,
             "amp": str(self.amp_dtype),
             "max_mem_gb": torch.cuda.max_memory_allocated(self.device) / 1024**3
             if self.device.type == "cuda" else None,
@@ -417,58 +413,130 @@ class Trainer:
             return 0.0
         return float(np.mean(self.epoch_times[-5:])) * (self.cfg.TRAIN.NUM_EPOCHS - epoch)
 
+    # ------------------------------------------------------------------ state helpers
+    def _init_weights(self, optimizer, scheduler, train_loader) -> tuple[int, BestTracker, list]:
+        """Resume (TRAIN.RESUME: newest Epoch_* checkpoint, full state) or fine-tune
+        (TRAIN.FINE_TUNE: pretrained weights only). Returns (start epoch, tracker, history)."""
+        cfg = self.cfg
+        tracker = BestTracker(self.higher_is_better, float(cfg.TRAIN.EARLY_STOPPING_DELTA),
+                              int(cfg.TRAIN.EARLY_STOPPING_WAIT))
+        start_epoch, history = 1, []
+        ckpts = cp.get_checkpoint_path(cfg.LOG_DIR) if cfg.TRAIN.RESUME else []
+        if ckpts:
+            done, best, state = cp.restore_model_state_from_checkpoint(
+                ckpts[-1], self.model, optimizer, scheduler, fine_tune=False)
+            start_epoch = done + 1
+            tracker.best = best
+            tracker.best_epoch = state.get("best_epoch", 0)
+            tracker.wait_count = state.get("wait_count", 0)
+            history = state.get("history", [])
+            self._restore_rng(state.get("rng"), train_loader)
+            logger.info(f"Resume: {ckpts[-1].name}, continuing at epoch {start_epoch}, best {best}")
+        elif cfg.TRAIN.RESUME:
+            logger.warning(f"TRAIN.RESUME set but no checkpoint in {self.checkpoint_dir}; starting fresh")
+        if cfg.TRAIN.FINE_TUNE:
+            if start_epoch == 1:
+                if not cfg.TRAIN.PRETRAINED_MODEL:
+                    raise ValueError("TRAIN.FINE_TUNE is set but TRAIN.PRETRAINED_MODEL is empty")
+                self.pretrained_path = resolve_pretrained(cfg.TRAIN.PRETRAINED_MODEL)
+                path = self.pretrained_path
+                state = cp.read_checkpoint_file(path, map_location="cpu")["model_state"]
+                n_pre = state["classifier.conv.weight"].shape[0] if "classifier.conv.weight" in state else None
+                drop = n_pre != self.num_classes
+                cp.restore_model_state_from_checkpoint(path, self.model, fine_tune=True,
+                                                       drop_classifier=drop)
+                logger.info(f"Fine-tune: loaded {path.name}"
+                            + (f" (classifier dropped: {n_pre} -> {self.num_classes} classes)" if drop else ""))
+            elif cfg.TRAIN.PRETRAINED_MODEL:  # resumed: weights come from the run's checkpoint
+                try:
+                    self.pretrained_path = resolve_pretrained(cfg.TRAIN.PRETRAINED_MODEL)
+                except FileNotFoundError:
+                    logger.warning(f"PRETRAINED_MODEL {cfg.TRAIN.PRETRAINED_MODEL} not found; "
+                                   "provenance will not record it")
+        return start_epoch, tracker, history
+
+    def _rng_state(self, train_loader) -> dict:
+        """All random streams that drive training, for an exact resume."""
+        state = {"python": random.getstate(), "numpy": np.random.get_state(),
+                 "torch": torch.get_rng_state()}
+        if torch.cuda.is_available():
+            state["cuda"] = torch.cuda.get_rng_state_all()
+        if self.gpu_aug is not None and self.gpu_aug.g is not None:
+            state["gpu_aug"] = self.gpu_aug.g.get_state()
+        gen = getattr(train_loader.sampler, "generator", None)
+        if gen is not None:
+            state["sampler"] = gen.get_state()
+        if self.scaler is not None:
+            state["grad_scaler"] = self.scaler.state_dict()
+        return state
+
+    def _restore_rng(self, state: dict | None, train_loader) -> None:
+        """Inverse of ``_rng_state``; checkpoints without it (older runs) keep the seeded streams."""
+        if not state:
+            logger.warning("Resume: checkpoint has no RNG state (older run); "
+                           "augmentation/sampling streams restart from the seed")
+            return
+        random.setstate(state["python"])
+        np.random.set_state(state["numpy"])
+        torch.set_rng_state(state["torch"])
+        if "cuda" in state and torch.cuda.is_available():
+            try:
+                torch.cuda.set_rng_state_all(state["cuda"])
+            except Exception as e:  # different GPU count
+                logger.warning(f"Resume: CUDA RNG state not restored ({e})")
+        if "gpu_aug" in state and self.gpu_aug is not None and self.gpu_aug.g is not None:
+            self.gpu_aug.g.set_state(state["gpu_aug"])
+        gen = getattr(train_loader.sampler, "generator", None)
+        if "sampler" in state and gen is not None:
+            gen.set_state(state["sampler"])
+        if "grad_scaler" in state and self.scaler is not None:
+            self.scaler.load_state_dict(state["grad_scaler"])
+
+    def _save(self, epoch, best_score, optimizer, scheduler, trainer_state, provenance,
+              as_best: bool, as_epoch: bool) -> None:
+        """Best_training_state.pkl and/or Epoch_<epoch>_training_state.pkl (keeps the last 3)."""
+        args = (self.cfg, self.model, optimizer, scheduler)
+        kw = dict(extra_state=trainer_state, provenance=provenance)
+        if as_best:
+            cp.save_best_checkpoint(self.checkpoint_dir, epoch, best_score, *args, **kw)
+        if as_epoch:
+            cp.save_checkpoint(self.checkpoint_dir, epoch, best_score, *args, **kw)
+            cp.prune_checkpoints(self.cfg.LOG_DIR, epoch, keep_last=3)
+
     # ------------------------------------------------------------------ main loop
     def run(self):
         cfg = self.cfg
+        if not self.profile_iters:  # profiling never writes checkpoints
+            cp.check_fresh_output_dir(cfg.LOG_DIR, resume=bool(cfg.TRAIN.RESUME))
         if cfg.NUM_GPUS > 1:
             assert cfg.NUM_GPUS <= torch.cuda.device_count(), "Cannot use more GPUs than available"
             self.model = torch.nn.DataParallel(self.model)
 
         val_loader = loader.get_dataloader(cfg, "val")
         train_loader = loader.get_dataloader(cfg, "train")
-        update_num_steps(train_loader, cfg)
+        leak = sorted(set(train_loader.dataset.subjects) & set(val_loader.dataset.subjects))
+        if leak:
+            raise ValueError(
+                f"{len(leak)} subject(s) are in both the train and the val HDF5 "
+                f"(e.g. {leak[:3]}); rebuild the HDF5 files with step2_create_hdf5.py")
         self._log_summary(len(train_loader.dataset), len(val_loader.dataset),
                           len(train_loader.dataset.subjects), len(val_loader.dataset.subjects))
 
         self.model = self.model.to(self.device)
-        self.channels_last = bool(getattr(cfg.TRAIN, "CHANNELS_LAST", True)) and self.device.type == "cuda"
+        self.channels_last = bool(cfg.TRAIN.CHANNELS_LAST) and self.device.type == "cuda"
         if self.channels_last:
             self.model = self.model.to(memory_format=torch.channels_last)
         optimizer = get_optimizer(self.model, cfg)
         scheduler = get_lr_scheduler(optimizer, cfg)
+        start_epoch, tracker, history = self._init_weights(optimizer, scheduler, train_loader)
 
-        start_epoch, best, best_epoch, wait_count = 1, None, 0, 0
-        history = []
-        if cfg.TRAIN.RESUME and cp.get_checkpoint_path(cfg.LOG_DIR):
-            ckpt = cp.get_checkpoint_path(cfg.LOG_DIR)[-1]
-            done, best, state = cp.restore_model_state_from_checkpoint(
-                ckpt, self.model, optimizer, scheduler, fine_tune=False)
-            start_epoch = done + 1
-            best_epoch = state.get("best_epoch", 0)
-            wait_count = state.get("wait_count", 0)
-            history = state.get("history", [])
-            logger.info(f"Resume: {ckpt.name}, continuing at epoch {start_epoch}, best {best}")
-        elif cfg.TRAIN.RESUME:
-            logger.warning(f"TRAIN.RESUME set but no checkpoint in {self.checkpoint_dir}; starting fresh")
-        if start_epoch == 1 and cfg.TRAIN.FINE_TUNE:
-            if not cfg.TRAIN.PRETRAINED_MODEL:
-                raise ValueError("TRAIN.FINE_TUNE is set but TRAIN.PRETRAINED_MODEL is empty")
-            path = resolve_pretrained(cfg.TRAIN.PRETRAINED_MODEL)
-            state = cp.read_checkpoint_file(path, map_location="cpu")["model_state"]
-            n_pre = state["classifier.conv.weight"].shape[0] if "classifier.conv.weight" in state else None
-            drop = n_pre != self.num_classes
-            cp.restore_model_state_from_checkpoint(path, self.model, fine_tune=True,
-                                                   drop_classifier=drop)
-            logger.info(f"Fine-tune: loaded {path.name}"
-                        + (f" (classifier dropped: {n_pre} -> {self.num_classes} classes)" if drop else ""))
-
-        if getattr(cfg.TRAIN, "COMPILE", False):
+        if cfg.TRAIN.COMPILE:
             self.model = torch.compile(self.model)
 
         run_name = Path(cfg.LOG_DIR).name
+        # a profile run must not touch the monitor files of a real run in the same folder
         self.monitor = TrainingMonitor(cfg.LOG_DIR, run_name, self._config_summary(), self.device,
-                                       enabled=bool(getattr(cfg.TRAIN, "MONITOR", True)))
-        self.writer = SummaryWriter(cfg.SUMMARY_PATH, flush_secs=30) if SummaryWriter else None
+                                       enabled=bool(cfg.TRAIN.MONITOR) and not self.profile_iters)
         provenance = self._provenance(train_loader, val_loader)
         snap = self._snapshot_batch(val_loader.dataset)
         self.epoch_times = []
@@ -476,20 +544,17 @@ class Trainer:
 
         es = bool(cfg.TRAIN.EARLY_STOPPING)
         patience = int(cfg.TRAIN.EARLY_STOPPING_PATIENCE)
-        es_wait = int(cfg.TRAIN.EARLY_STOPPING_WAIT)
-        delta = float(cfg.TRAIN.EARLY_STOPPING_DELTA)
-        keep_last = 3
-        csv_path = self.log_dir / "training_metrics.csv"
-        new_csv = not csv_path.exists() or start_epoch == 1
-        csv_fh = open(csv_path, "w" if new_csv else "a", newline="")
-        csv_w = csv.writer(csv_fh)
-        if new_csv:
-            csv_w.writerow(["epoch", "lr", "train_loss", "train_dice", "val_loss", "val_dice",
-                            "val_dice_pooled", "epoch_s", "data_wait_frac", "best"])
-        self.monitor.event(f"start epoch {start_epoch}" + (" (resume)" if start_epoch > 1 else ""))
-        stopped_early = False
+        period = max(1, int(cfg.TRAIN.CHECKPOINT_PERIOD))
+        stopped_early = es and start_epoch > 1 and tracker.wait_count >= patience
+        if stopped_early:
+            logger.info(f"Resume: the run had already stopped early (no {self.metric} improvement "
+                        f"for {tracker.wait_count} epochs); nothing to train")
+        else:
+            self.monitor.event(f"start epoch {start_epoch}" + (" (resume)" if start_epoch > 1 else ""))
         try:
             for epoch in range(start_epoch, cfg.TRAIN.NUM_EPOCHS + 1):
+                if stopped_early:
+                    break
                 t0 = time.perf_counter()
                 tr = self.train_epoch(epoch, train_loader, optimizer, scheduler)
                 if tr is None:  # profile mode
@@ -500,70 +565,67 @@ class Trainer:
                 self._snapshot(epoch, snap)
                 score = va[self.metric]
                 score = score if not (isinstance(score, float) and math.isnan(score)) else None
-                improved = score is not None and (
-                    best is None
-                    or (self.higher_is_better and score > best + delta)
-                    or (not self.higher_is_better and score < best - delta))
-                if improved:
-                    best, best_epoch = score, epoch
-                    wait_count = 0
-                elif epoch > es_wait:
-                    wait_count += 1
+                improved = tracker.update(epoch, score)
                 epoch_s = time.perf_counter() - t0
                 self.epoch_times.append(epoch_s)
                 lr = optimizer.param_groups[0]["lr"]
                 rec = {"epoch": epoch, "lr": lr, **tr, **va, "epoch_s": epoch_s,
-                       "best": bool(improved), "best_epoch": best_epoch, "best_score": best,
-                       "early_stop_count": wait_count}
+                       "best": bool(improved), "best_epoch": tracker.best_epoch,
+                       "best_score": tracker.best, "early_stop_count": tracker.wait_count}
                 history.append({k: rec[k] for k in ("epoch", "train_loss", "train_dice",
                                                      "val_loss", "val_dice", "val_dice_pooled")})
                 self.monitor.log_epoch(**rec)
-                csv_w.writerow([epoch, lr, tr["train_loss"], tr["train_dice"], va["val_loss"],
-                                va["val_dice"], va["val_dice_pooled"], epoch_s,
-                                tr["data_wait_frac"], int(improved)])
-                csv_fh.flush()
-                if self.writer is not None:
-                    for k in ("val_loss", "val_dice", "val_dice_pooled"):
-                        self.writer.add_scalar(f"Val/{k}", va[k], epoch)
                 logger.info(
                     f"epoch {epoch}: train loss {tr['train_loss']:.4f} dice {tr['train_dice']:.4f} | "
                     f"val loss {va['val_loss']:.4f} dice(3D/subject) {va['val_dice']:.4f} "
                     f"pooled {va['val_dice_pooled']:.4f} | {epoch_s / 60:.1f} min, "
                     f"data-wait {tr['data_wait_frac']:.0%}" + ("  * best" if improved else ""))
 
-                trainer_state = {"best_epoch": best_epoch, "wait_count": wait_count,
-                                 "history": history, "metric": self.metric}
-                if improved:
-                    cp.save_best_checkpoint(self.checkpoint_dir, epoch, best, cfg.NUM_GPUS, cfg,
-                                            self.model, optimizer, scheduler, trainer_state,
-                                            provenance)
-                if epoch % max(1, int(cfg.TRAIN.CHECKPOINT_PERIOD)) == 0 or epoch == cfg.TRAIN.NUM_EPOCHS:
-                    cp.save_checkpoint(self.checkpoint_dir, epoch, best, cfg.NUM_GPUS, cfg,
-                                       self.model, optimizer, scheduler, extra_state=trainer_state,
-                                       provenance=provenance)
-                    for old in cp.get_checkpoint_path(cfg.LOG_DIR)[:-keep_last]:
-                        old.unlink()
-                self.monitor.status(state="training", epoch=epoch, best_epoch=best_epoch,
-                                    best_score=best, early_stop_count=wait_count,
+                stopped_early = es and tracker.wait_count >= patience
+                periodic = epoch % period == 0 or epoch == cfg.TRAIN.NUM_EPOCHS or stopped_early
+                if improved or periodic:
+                    trainer_state = {"best_epoch": tracker.best_epoch,
+                                     "wait_count": tracker.wait_count, "history": history,
+                                     "metric": self.metric, "rng": self._rng_state(train_loader)}
+                    self._save(epoch, tracker.best, optimizer, scheduler, trainer_state,
+                               provenance, as_best=improved, as_epoch=periodic)
+                self.monitor.status(state="training", epoch=epoch, best_epoch=tracker.best_epoch,
+                                    best_score=tracker.best, early_stop_count=tracker.wait_count,
                                     early_stop_patience=patience if es else None,
                                     eta_s=self._epoch_eta(epoch))
-                if es and wait_count >= patience:
+                if stopped_early:
                     logger.info(f"Early stopping at epoch {epoch}: no {self.metric} improvement "
-                                f"for {patience} epochs (best {best:.4f} at epoch {best_epoch})")
+                                f"for {patience} epochs (best {tracker.best:.4f} at epoch "
+                                f"{tracker.best_epoch})")
                     self.monitor.event(f"early stop at epoch {epoch}")
-                    cp.save_checkpoint(self.checkpoint_dir, epoch, best, cfg.NUM_GPUS, cfg,
-                                       self.model, optimizer, scheduler, extra_state=trainer_state,
-                                       provenance=provenance)
-                    stopped_early = True
-                    break
         except BaseException:
             self.monitor.close("failed")
             raise
-        finally:
-            csv_fh.close()
-            if self.writer is not None:
-                self.writer.close()
         self.monitor.event("finished" + (" (early stop)" if stopped_early else ""))
         self.monitor.close("finished")
-        logger.info(f"Training finished. Best {self.metric} {best} at epoch {best_epoch}: "
-                    f"{self.checkpoint_dir / 'Best_training_state.pkl'}")
+        logger.info(f"Training finished. Best {self.metric} {tracker.best} at epoch "
+                    f"{tracker.best_epoch}: {self.checkpoint_dir / 'Best_training_state.pkl'}")
+
+
+class BestTracker:
+    """Best score and early-stopping counter for TRAIN.SELECTION_METRIC (one criterion)."""
+
+    def __init__(self, higher_is_better: bool, delta: float = 0.0, wait: int = 0):
+        self.higher_is_better = higher_is_better
+        self.delta = delta
+        self.wait = wait  # epochs before the counter starts
+        self.best: float | None = None
+        self.best_epoch = 0
+        self.wait_count = 0
+
+    def update(self, epoch: int, score: float | None) -> bool:
+        """Record an epoch's score; True if it is the new best."""
+        improved = score is not None and (
+            self.best is None
+            or (self.higher_is_better and score > self.best + self.delta)
+            or (not self.higher_is_better and score < self.best - self.delta))
+        if improved:
+            self.best, self.best_epoch, self.wait_count = score, epoch, 0
+        elif epoch > self.wait:
+            self.wait_count += 1
+        return improved

@@ -89,14 +89,8 @@ _C.TRAIN.LOG_INTERVAL = 50
 # Resume training from the latest checkpoint in the output directory.
 _C.TRAIN.RESUME = False
 
-# The experiment number to resume from
-_C.TRAIN.RESUME_EXPR_NUM = "Default"
-
 # number of epochs to train
 _C.TRAIN.NUM_EPOCHS = 30
-
-# number of steps (iteration) which depends on dataset
-_C.TRAIN.NUM_STEPS = 10
 
 # To fine tune model or not
 _C.TRAIN.FINE_TUNE = False
@@ -113,10 +107,6 @@ _C.TRAIN.NUM_WORKERS = 8
 # Flag to disable or enable Early Stopping
 _C.TRAIN.EARLY_STOPPING = True
 
-# Mode for early stopping (min = stop when metric is no longer decreasing,
-# max = stop when mwtric is no longer increasing)
-_C.TRAIN.EARLY_STOPPING_MODE = "min"
-
 # Patience = Number of epochs to wait before stopping
 _C.TRAIN.EARLY_STOPPING_PATIENCE = 10
 
@@ -128,7 +118,7 @@ _C.TRAIN.EARLY_STOPPING_DELTA = 0.00001
 
 # Metric that selects the best checkpoint AND drives early stopping (one criterion):
 # "val_dice" (per-subject 3-D foreground Dice on the validation set, higher is better) or
-# "val_loss" (lower is better). EARLY_STOPPING_MODE is derived from it.
+# "val_loss" (lower is better).
 _C.TRAIN.SELECTION_METRIC = "val_dice"
 
 # Mixed precision: "bf16" (Ampere+ GPUs), "fp16" (uses a grad scaler) or "none"
@@ -273,7 +263,7 @@ _C.DATA.AUG_BIASFIELD = CN()
 _C.DATA.AUG_BIASFIELD.COEFFICIENTS = (
     0.3,
     0.7,
-)  # Bias field coefficient range (min, max)
+)  # only the largest value is used: every polynomial coefficient ~ U(-c, c), c = max(...)
 _C.DATA.AUG_BIASFIELD.ORDER = (
     2  # Polynomial order for bias field (reduced from 3 to 2 for better performance)
 )

@@ -6,7 +6,7 @@ How the ARM2 segmentation networks are trained, what was wrong with the training
 Code: `src/fastsurfer_nn/training/` (step1 split, step2 HDF5, step3 + `trainer.py`),
 `data_loader/{dataset,loader,gpu_augment}.py`, `utils/{monitor,lr_scheduler,metrics,checkpoint}.py`,
 `scripts/{run_training_pipeline.sh,make_training_yaml.py,evaluate_checkpoint.py,training_dashboard.py}`.
-Training data: `macaque/monkey_unet_prep` (its README). Tests: `tests/test_fastsurfer_training.py`.
+Training data: `macaque/monkey_unet_prep` (its README). Tests: `tests/test_fastsurfer_training*.py`.
 
 ## 1. Terminology: sparse and dense labels
 
@@ -29,7 +29,7 @@ the mapping from the runtime roiinfo.
 | cortex weight mask matched sparse cortex IDs against dense labels; `cortex_labels` contained 0 | "thin cortex" weights landed on background and dense classes 2/16/50 | `cortex_dense(plane)`, 0 removed |
 | HDF5 stored the ORIGINAL header zooms (pre-conform, original axis order) | wrong VINN scale input for anisotropic sources (uwmadison 0.27×0.5, UNC 0.55×0.8) | conformed zooms |
 | `PRETRAINED_MODEL` path stale (`brainana/fastsurfer_nn/...`); load error caught and logged | would train from random weights | load failure raises; bare names resolve in `pretrained_model/` |
-| tensorboard not installed; `SummaryWriter=None` then called | training crashed at start | optional; monitor files are primary |
+| tensorboard not installed; `SummaryWriter=None` then called | training crashed at start | TensorBoard and `training_metrics.csv` dropped (2026-11-30); the monitor files are the only log |
 | step 1 commented out; step 2 used all subjects when no split | train = val (leak); split also by session, not animal | split mandatory, by animal, never silently replaced |
 | `scheduler.step(epoch + it/len)` with `T_ZERO: 500` | T_ZERO counted in epochs: LR never restarted, stayed ~2e-3 | one fractional-epoch scheduler; new `cosine` (warmup + decay) |
 | resume looked in `checkpoints/<EXPR_NUM>/`, epoch saved +1 and restored +1 | resume found nothing / skipped 2 epochs; early-stop state lost | flat folder, `checkpoint_format: 2`, trainer state saved |
@@ -69,7 +69,7 @@ Python, so scale factors stay on the CPU (GPU tensors would sync on every compar
 MODEL and DATA.{PLANE, CLASS_OPTIONS, SIZES, PADDED_SIZE, PREPROCESSING} are copied from the
 starting checkpoint; the rest:
 
-* AdamW, LR 1e-3 (batch 16), 1-epoch warmup from 10 %, cosine to 1e-5 over 60 epochs.
+* AdamW, LR 1e-3 (batch 16), 1-epoch warmup from 10 %, cosine to 1e-5 over 40 epochs.
 * Augmentation on the GPU: scale 0.85–1.15 (p 0.8), rotation ±10° (0.5), translation ±15 px (0.8),
   bias field order 3, |c| ≤ 0.5 (0.6), gamma log ±0.2 (0.3), noise σ ≤ 0.03 (0.2).
 * Selection and early stopping: mean per-subject foreground Dice, patience 10 after 5 epochs.
@@ -109,6 +109,22 @@ FLIRT .mat, converted with `sitk_rigid_registration.fsl_mat_to_world_affine`) �
   its conformed outputs the CNN label fits the T2w within 0–1 voxel (bright CSF shifts the T2w edge).
 
 <!-- counts, split, results: filled in when training is done -->
+
+### Second review (2026-11-30)
+
+| Problem | Effect | Fix |
+|---|---|---|
+| fresh run (no `--resume`) into an OUTPUT_DIR with old `Epoch_*` | kept-last-3 pruning deleted the new epoch 1 (list `[1,38,39,40]`), `Best_training_state.pkl` overwritten | step3/trainer refuse such a folder (use `--resume` or a new `--output_dir`); pruning only touches epochs ≤ the current one; `--profile` writes only `monitor/profile.json` (no config, status, metrics) |
+| step2 returned "all subjects already processed" before the stale-source and split cleanup | a subject moved to val stayed in the train HDF5 | cleanup always runs on an existing file; stale subjects are reprocessed only if still in the split; `sources` attr pruned; trainer refuses train ∩ val ≠ ∅ |
+| resume restarted the GPU-augmentation and site-sampler generators | not an exact continuation | trainer_state `rng`: python/numpy/torch/CUDA, GpuAugment and WeightedRandomSampler generators, fp16 GradScaler; an early-stopped run stays stopped. Shuffle order with loader workers is still not bit-identical (worker seeds) |
+| h5py handle opened in the main process (snapshot slices) inherited by forked val workers | shared HDF5 handle across processes | handle reopened when the pid changes |
+| CPU path: Gaussian scale jitter at p = 1; torchio bias field got `(0.3, 0.7)` = U(0.3, 0.7) | CPU ≠ GPU augmentation | jitter gated by `AUG_PROBABILITIES.Gaussian`; bias coefficients U(−max, max) on both |
+| `PRETRAINED_MODEL` with a stale directory silently fell back to `pretrained_model/` | could fine-tune from a different file than written | fallback only for a bare file name; provenance records `pretrained_sha256` |
+
+`utils.checkpoint.make_shipped_checkpoint(src, dst)` writes a release copy with only
+`model_state`, `config`, `atlas_metadata` (provenance inside); inference and fine-tuning read it.
+Removed: `TRAIN.RESUME_EXPR_NUM`, `TRAIN.NUM_STEPS`, `TRAIN.EARLY_STOPPING_MODE` (YAMLs that set
+them fail to load), the `T1w_ARM2_*_ras.yaml` configs, unused metric/plot helpers.
 
 ## 6. Monitoring
 

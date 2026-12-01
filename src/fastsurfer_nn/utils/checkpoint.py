@@ -149,62 +149,46 @@ def get_paths_from_yaml(
     return load_paths_yaml(filename)[configtype]
 
 
-def create_checkpoint_dir(expr_dir: os.PathLike, expr_num: int):
-    """
-    Create the checkpoint dir if not exists.
-
-    Parameters
-    ----------
-    expr_dir : Union[os.PathLike]
-        Directory to create.
-    expr_num : int
-        Experiment number.
-
-    Returns
-    -------
-    checkpoint_dir
-        Directory of the checkpoint.
-    """
-    checkpoint_dir = os.path.join(expr_dir, "checkpoints", str(expr_num))
-    os.makedirs(checkpoint_dir, exist_ok=True)
-    return checkpoint_dir
-
-
-def get_checkpoint(ckpt_dir: str, epoch: int) -> str:
-    """
-    Find the standardizes checkpoint name for the checkpoint in the directory
-    ckpt_dir for the given epoch.
-
-    Parameters
-    ----------
-    ckpt_dir : str
-        Checkpoint directory.
-    epoch : int
-        Number of the epoch.
-
-    Returns
-    -------
-    checkpoint_dir
-        Standardizes checkpoint name.
-    """
-    checkpoint_dir = os.path.join(ckpt_dir, f"Epoch_{epoch:05d}_training_state.pkl")
-    return checkpoint_dir
-
-
-def get_checkpoint_path(
-    log_dir: Path | str, resume_experiment: str | int | None = None
-) -> MutableSequence[Path]:
+def get_checkpoint_path(log_dir: Path | str) -> MutableSequence[Path]:
     """Epoch checkpoints of a run, oldest first (by epoch number).
 
     Checkpoints live flat in ``<log_dir>/checkpoints/Epoch_<NNNNN>_training_state.pkl``.
-    ``resume_experiment`` is accepted for backward compatibility: a value other than
-    None/"Default" selects the legacy ``checkpoints/<resume_experiment>/`` sub-folder.
     """
-    log_dir = Path(log_dir)
-    folder = log_dir / "checkpoints"
-    if resume_experiment not in (None, "Default", ""):
-        folder = folder / str(resume_experiment)
-    return sorted(folder.glob("Epoch_*_training_state.pkl"))
+    return sorted((Path(log_dir) / "checkpoints").glob("Epoch_*_training_state.pkl"),
+                  key=_epoch_of)
+
+
+def _epoch_of(path: Path) -> int:
+    """Epoch number of ``Epoch_<NNNNN>_training_state.pkl``."""
+    return int(Path(path).name.split("_")[1])
+
+
+def check_fresh_output_dir(log_dir: Path | str, resume: bool) -> None:
+    """Refuse to start a NEW run in a folder that already holds epoch checkpoints.
+
+    A fresh run would prune the old run's checkpoints together with its own and overwrite
+    ``Best_training_state.pkl``. Resume (``--resume`` / TRAIN.RESUME) or use a new OUTPUT_DIR.
+    """
+    if resume:
+        return
+    found = get_checkpoint_path(log_dir)
+    if found:
+        raise FileExistsError(
+            f"{Path(log_dir) / 'checkpoints'} already holds {len(found)} epoch checkpoint(s) "
+            f"(newest {found[-1].name}) from an earlier run. Pass --resume (TRAIN.RESUME True) "
+            f"to continue it, or set a new OUTPUT_DIR (--output_dir) for a fresh run.")
+
+
+def prune_checkpoints(log_dir: Path | str, current_epoch: int, keep_last: int = 3) -> list[Path]:
+    """Delete epoch checkpoints older than the newest ``keep_last`` ones up to ``current_epoch``.
+
+    Checkpoints of later epochs are never touched. Returns the deleted paths.
+    """
+    upto = [p for p in get_checkpoint_path(log_dir) if _epoch_of(p) <= current_epoch]
+    old = upto[:-keep_last] if keep_last > 0 else upto
+    for p in old:
+        p.unlink(missing_ok=True)
+    return old
 
 
 def restore_model_state_from_checkpoint(
@@ -258,8 +242,8 @@ def restore_model_state_from_checkpoint(
             optimizer.load_state_dict(checkpoint["optimizer_state"])
         if scheduler is not None and "scheduler_state" in checkpoint:
             scheduler.load_state_dict(checkpoint["scheduler_state"])
-    epoch = int(checkpoint["epoch"])
-    if checkpoint.get("checkpoint_format", 1) < 2:
+    epoch = int(checkpoint.get("epoch", 0))  # shipped checkpoints keep no training state
+    if "epoch" in checkpoint and checkpoint.get("checkpoint_format", 1) < 2:
         epoch -= 1  # old trainer saved epoch + 1
     return epoch, checkpoint.get("best_metric", None), checkpoint.get("trainer_state", {})
 
@@ -335,27 +319,22 @@ def build_checkpoint(epoch, best_metric, cfg, model, optimizer, scheduler=None,
     return ckpt
 
 
-def save_checkpoint(checkpoint_dir: str | Path, epoch: int, best_metric, num_gpus: int,
+def save_checkpoint(checkpoint_dir: str | Path, epoch: int, best_metric,
                     cfg: yacs.config.CfgNode, model: torch.nn.Module,
                     optimizer: torch.optim.Optimizer, scheduler: Scheduler | None = None,
-                    best: bool = False, extra_state: dict | None = None,
+                    extra_state: dict | None = None,
                     provenance: dict | None = None) -> Path:
-    """Save ``Epoch_<epoch>_training_state.pkl`` (and ``Best_training_state.pkl`` if best).
-
-    ``num_gpus`` is kept for API compatibility (DataParallel is unwrapped automatically).
-    """
+    """Save ``Epoch_<epoch>_training_state.pkl`` (DataParallel / compile wrappers are unwrapped)."""
     checkpoint_dir = Path(checkpoint_dir)
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     ckpt = build_checkpoint(epoch, best_metric, cfg, model, optimizer, scheduler,
                             extra_state, provenance)
     out = checkpoint_dir / f"Epoch_{epoch:05d}_training_state.pkl"
     _atomic_save(ckpt, out)
-    if best:
-        _atomic_save(ckpt, checkpoint_dir / "Best_training_state.pkl")
     return out
 
 
-def save_best_checkpoint(checkpoint_dir: str | Path, epoch: int, best_metric, num_gpus: int,
+def save_best_checkpoint(checkpoint_dir: str | Path, epoch: int, best_metric,
                          cfg: yacs.config.CfgNode, model: torch.nn.Module,
                          optimizer: torch.optim.Optimizer, scheduler: Scheduler | None = None,
                          extra_state: dict | None = None,
@@ -375,6 +354,28 @@ def _atomic_save(obj, path: Path) -> None:
     tmp = path.with_name(path.name + ".tmp")
     torch.save(obj, tmp)
     os.replace(tmp, path)
+
+
+SHIPPED_KEYS = ("model_state", "config", "atlas_metadata", "provenance")
+
+
+def make_shipped_checkpoint(src: str | Path, dst: str | Path) -> Path:
+    """Write a release copy of a training checkpoint: only ``SHIPPED_KEYS`` (those present).
+
+    Drops optimizer/scheduler/trainer state (resume-only, about half the file). Inference reads
+    model_state, config and atlas_metadata (which carries the provenance); fine-tuning reads
+    model_state. ``dst`` must differ from ``src``.
+    """
+    src, dst = Path(src), Path(dst)
+    if src.resolve() == dst.resolve():
+        raise ValueError(f"make_shipped_checkpoint: dst must differ from src ({src})")
+    ckpt = read_checkpoint_file(src, map_location="cpu")
+    if "model_state" not in ckpt:
+        raise ValueError(f"{src} has no model_state")
+    out = {k: ckpt[k] for k in SHIPPED_KEYS if k in ckpt}
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_save(out, dst)
+    return dst
 
 
 def read_checkpoint_file(
@@ -654,21 +655,6 @@ def is_binary_checkpoint(checkpoint_path: str | Path) -> tuple[bool | None, int 
         )
 
     return None, None
-
-
-def remove_ckpt(ckpt: str | Path):
-    """
-    Remove the checkpoint.
-
-    Parameters
-    ----------
-    ckpt : str, Path
-        Path and filename to the checkpoint.
-    """
-    try:
-        Path(ckpt).unlink()
-    except FileNotFoundError:
-        pass
 
 
 def download_checkpoint(

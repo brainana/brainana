@@ -17,7 +17,8 @@ Each augmentation is applied per sample with its own probability (cfg.DATA.AUG_P
   the effective voxel size becomes zoom / s and the scale factor is multiplied by s
   (same convention as the torchio path: ``img_zoom *= 1 / scale_aug``).
 * BiasField - multiplicative exp(polynomial) field of order AUG_BIASFIELD.ORDER, coefficients
-  ~ U(-c, c) with c = max(AUG_BIASFIELD.COEFFICIENTS) (as torchio's RandomBiasField).
+  ~ U(-c, c) with c = max(AUG_BIASFIELD.COEFFICIENTS) (the CPU path passes the same c to
+  torchio's RandomBiasField).
 * RGamma - img ** exp(U(LOG_GAMMA)).
 * Noise - additive Gaussian image noise, std ~ U(0, AUG_NOISE.STD).
 * Gaussian - legacy FastSurfer jitter of the SCALE FACTOR input: + N(0, 0.1), clamped >= 0.1.

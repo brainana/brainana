@@ -28,13 +28,14 @@ if str(_src) not in sys.path:
     sys.path.insert(0, str(_src))
 
 from fastsurfer_nn.utils.checkpoint import read_checkpoint_file  # noqa: E402
+from fastsurfer_nn.utils.constants import PRETRAINED_MODEL_DIR  # noqa: E402
 
 # Fine-tuning recipe (2026-11). Rationale in docs_temp/t2w_segmentation_training.md.
 RECIPE = {
     "TRAIN": {
         "BATCH_SIZE": 16,
         "ACCUM_STEPS": 1,
-        "NUM_EPOCHS": 60,
+        "NUM_EPOCHS": 40,
         "LOG_INTERVAL": 50,
         "CHECKPOINT_PERIOD": 1,
         "FINE_TUNE": True,
@@ -116,7 +117,10 @@ def main() -> None:
             cfg.setdefault(top, {}).update(val)
         else:
             cfg[top] = val
-    cfg["TRAIN"]["PRETRAINED_MODEL"] = str(args.pretrained or args.from_checkpoint.resolve())
+    pre = args.from_checkpoint.resolve()
+    if pre.parent == Path(PRETRAINED_MODEL_DIR).resolve():
+        pre = pre.name  # shipped model: bare file name, resolved by the trainer (no local path)
+    cfg["TRAIN"]["PRETRAINED_MODEL"] = str(args.pretrained or pre)
     for item in args.set:
         k, v = item.split("=", 1)
         set_key(cfg, k, v)

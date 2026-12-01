@@ -27,12 +27,17 @@ from torch.utils.data import DataLoader
 
 from fastsurfer_nn.data_loader import dataset as dset
 from fastsurfer_nn.utils import logging
+from fastsurfer_nn.utils.subjects import site_of
 
 logger = logging.getLogger(__name__)
 
 
 def _get(node, key, default):
     return getattr(node, key, default) if node is not None else default
+
+
+def _bias_coef(coef) -> float:
+    return float(max(coef)) if isinstance(coef, (list, tuple)) else float(coef)
 
 
 def build_cpu_transform(cfg: yacs.config.CfgNode) -> tio.Compose | None:
@@ -63,8 +68,10 @@ def build_cpu_transform(cfg: yacs.config.CfgNode) -> tio.Compose | None:
             axes=tuple(_get(d.AUG_RANISOTROPY, "AXES", (0, 1))),
             downsampling=tuple(_get(d.AUG_RANISOTROPY, "DOWNSAMPLING", (1.1, 1.3))),
             image_interpolation="linear", include=["img"], p=p),
+        # one number c -> coefficients ~ U(-c, c), as on the GPU (a (lo, hi) pair would make
+        # torchio draw U(lo, hi), i.e. only positive coefficients)
         "BiasField": lambda p: tio.RandomBiasField(
-            coefficients=tuple(_get(d.AUG_BIASFIELD, "COEFFICIENTS", (0.3, 0.7))),
+            coefficients=_bias_coef(_get(d.AUG_BIASFIELD, "COEFFICIENTS", (0.3, 0.7))),
             order=_get(d.AUG_BIASFIELD, "ORDER", 3), include=["img"], p=p),
         "RGamma": lambda p: tio.RandomGamma(
             log_gamma=tuple(_get(d.AUG_RGAMMA, "LOG_GAMMA", (-0.1, 0.1))), include=["img"], p=p),
@@ -93,8 +100,7 @@ def site_balance_weights(dataset, mode: str) -> np.ndarray | None:
         return None
     if mode not in ("sqrt", "equal"):
         raise ValueError(f"DATA.SITE_BALANCE must be none, sqrt or equal, not {mode}")
-    subj_site = np.array([s.split("_", 1)[0] if s.startswith("site-") else "unknown"
-                          for s in dataset.subjects])
+    subj_site = np.array([site_of(s) for s in dataset.subjects])
     slice_site = subj_site[dataset.subject_of]
     w = np.zeros(len(slice_site), dtype=np.float64)
     for site in np.unique(slice_site):
@@ -143,7 +149,7 @@ def get_dataloader(cfg: yacs.config.CfgNode, mode: str) -> DataLoader:
             gen = torch.Generator().manual_seed(int(cfg.RNG_SEED))
             sampler = WeightedRandomSampler(torch.as_tensor(w), num_samples=len(dataset),
                                             replacement=True, generator=gen)
-            sites = sorted({s.split("_", 1)[0] for s in dataset.subjects})
+            sites = sorted({site_of(s) for s in dataset.subjects})
             logger.info(f"DataLoader: site-balanced sampling ({cfg.DATA.SITE_BALANCE}) over "
                         f"{len(sites)} sites")
     kwargs = dict(batch_size=batch, num_workers=workers,

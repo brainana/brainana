@@ -32,15 +32,12 @@ TRAIN:
   BATCH_SIZE: 16
   LOG_INTERVAL: 10000
   RESUME: false
-  RESUME_EXPR_NUM: "Default"
   NUM_EPOCHS: 100
-  NUM_STEPS: 10
   FINE_TUNE: true
   PRETRAINED_MODEL: "/home/star/github/brainana/fastsurfer_nn/pretrained_model/EPI_brainmask_coronal.pkl"
   CHECKPOINT_PERIOD: 5
   NUM_WORKERS: 6  # Reduced for network storage I/O optimization
   EARLY_STOPPING: true
-  EARLY_STOPPING_MODE: "min"
   EARLY_STOPPING_PATIENCE: 20
   EARLY_STOPPING_WAIT: 10
   EARLY_STOPPING_DELTA: 0.00001
