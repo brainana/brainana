@@ -14,6 +14,10 @@
 
 **Brainana** provides anatomical and functional (fMRI) processing, image registration, surface reconstruction, fMRIPrep-compatible confound regressors, and HTML QC reports for macaque neuroimaging data in a reproducible workflow (FSL, ANTs, AFNI, FreeSurfer, Nextflow).
 
+<p align="center">
+  <img src="docs/_static/pipeline_details/preprocessing_overview.png" alt="Brainana preprocessing overview: structural (T1w/T2w) and functional (BOLD/MION) pipelines, from signal preprocessing and brain extraction to space-T1w, surface reconstruction, and space-template outputs" width="100%">
+</p>
+
 > **Status:** Research software – feature-complete for main workflows; bugs and edge cases are still possible.
 
 ## Getting started
