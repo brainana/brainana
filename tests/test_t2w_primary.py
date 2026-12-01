@@ -145,10 +145,10 @@ def test_segmentation_prior_registers_the_template_of_the_contrast(monkeypatch, 
     ]
     # contrast is the image's (T1w/T2w), never a model name; anything else is an error,
     # not a silent T1w template.
-    with pytest.raises(ValueError, match="Unknown template contrast 'T2wExvivo'"):
+    with pytest.raises(ValueError, match="Unknown template contrast 'PD'"):
         register_template_prior(
             tmp_path / "img.nii.gz", tmp_path / "x", "ARM2", {},
-            logging.getLogger("t"), contrast="T2wExvivo",
+            logging.getLogger("t"), contrast="PD",
         )
 
 
@@ -168,7 +168,6 @@ def test_seg_models_registry():
     assert seg.SEG_MODELS == {
         "T1w": "T1w_seg-ARM2_planexxx.pkl",
         "T2w": "T2w_seg-ARM2_planexxx.pkl",
-        "T2wExvivo": "T2wExvivo_seg-ARM2_planexxx.pkl",
     }
 
 
@@ -177,7 +176,7 @@ def test_seg_models_registry():
     [
         ("T2w", None, "T2w"),
         ("T2w", "auto", "T2w"),
-        ("T2w", "T2wExvivo", "T2wExvivo"),
+        ("T2w", "T2w", "T2w"),
     ],
 )
 def test_missing_checkpoint_is_an_error_not_a_fallback(
@@ -262,6 +261,8 @@ def test_backprojection_space_label(bids_name, expected):
     [
         {"anat": {"primary_modality": "t2w"}},
         {"anat": {"skullstripping_segmentation": {"fastSurferCNN": {"model": "PD"}}}},
+        # planned, not shipped: no checkpoints yet
+        {"anat": {"skullstripping_segmentation": {"fastSurferCNN": {"model": "T2wExvivo"}}}},
     ],
 )
 def test_config_rejects_bad_values(config):
@@ -271,7 +272,7 @@ def test_config_rejects_bad_values(config):
         validate_config(config)
 
 
-@pytest.mark.parametrize("model", ["auto", "T1w", "T2w", "T2wExvivo"])
+@pytest.mark.parametrize("model", ["auto", "T1w", "T2w"])
 def test_config_accepts_every_model(model):
     from nhp_mri_prep.config.config_validation import validate_config
 
@@ -354,11 +355,9 @@ def test_report_keeps_the_secondary_t2w_text_when_there_is_a_t1w():
         # an explicit model applies to images of its contrast ...
         ("T1w", "T1w", "T1w"),
         ("T2w", "T2w", "T2w"),
-        ("T2w", "T2wExvivo", "T2wExvivo"),
         # ... and an image of the other contrast keeps its own model
         ("T2w", "T1w", "T2w"),
         ("T1w", "T2w", "T1w"),
-        ("T1w", "T2wExvivo", "T1w"),
     ],
 )
 def test_resolve_seg_model_matrix(contrast, model, expected, caplog):

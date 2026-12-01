@@ -301,7 +301,7 @@ Work files: `pre_inference_n4/{search_region,pre_inference_n4}.nii.gz`,
 anat:
   skullstripping_segmentation:
     fastSurferCNN:
-      model: "auto"          # auto | T1w | T2w | T2wExvivo (per contrast, see below)
+      model: "auto"          # auto | T1w | T2w (per contrast, see below)
       pre_inference_n4:
         enabled: "auto"      # auto | true | false
         shrink_factor: 4
@@ -316,10 +316,14 @@ Model choice is per image (`resolve_seg_model(contrast, model)` in
 `fastsurfer_nn/inference/segmentation.py`, used by both `run_segmentation` and the
 `SegmentationModel` provenance in `preprocessing.py`): `auto` -> the image's contrast;
 an explicit model applies only to images of its contrast (`T1w` -> T1w images;
-`T2w`/`T2wExvivo` -> T2w images). For an image of the other contrast the image's own
-model is used and an info line is logged, so e.g. `T2wExvivo` on a dataset with T1w and
+`T2w` -> T2w images). For an image of the other contrast the image's own
+model is used and an info line is logged, so e.g. `T2w` on a dataset with T1w and
 T2w changes only the T2w segmentations (secondary T2w included) and never runs a T2w
 model on a T1w. (Until 2026-11-30 an explicit model applied to every image of either contrast.)
+
+An ex vivo T2w model (`T2wExvivo`) is planned but not trained; it is not a valid `model`
+value until its checkpoints ship. Add it then to `SEG_MODELS`, `_SEG_MODEL_CONTRAST`
+(-> T2w), `VALID_SEG_MODELS`, defaults.yaml, the config generator and processing.rst.
 
 Constants, deliberately not exposed: `SEARCH_REGION_MARGIN_MM = 15`,
 `HEAD_THRESHOLD_FRACTION = 0.1`, `MISSED_CORE_MM = 1`, `MISSED_OPENING_MM = 1`,

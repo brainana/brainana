@@ -26,7 +26,7 @@ New segmentation models change every brain mask, segmentation and atlas map; re-
 - **T2w templates**: MEBRAINS (`res-04`, `res-05`, the original MEBRAINS T2) and NMT2Sym (`res-025`, `res-05`, `res-1`; a synthetic average of PRIME-DE T2w scans, not part of NMT v2). Each has a JSON sidecar stating its source.
 - **`SegmentationModel`** in the brain mask sidecar names the segmentation model used (e.g. `T2w_seg-ARM2`).
 - **MEBRAINS CT in NMT2Sym space** (`template_zoo/template/NMT2Sym/tpl-NMT2Sym_res-05_desc-MEBRAINS_CT.nii.gz`): a skull reference image. Its field of view is larger than the T1w template's; the pipeline does not use it.
-- **`anat.skullstripping_segmentation.fastSurferCNN.model`** (`auto`, `T1w`, `T2w`, `T2wExvivo`) picks the segmentation model per contrast: `T2w`/`T2wExvivo` apply only to T2w images and `T1w` only to T1w images, so `T2wExvivo` never segments a T1w in a mixed dataset. `auto` follows each image's contrast.
+- **`anat.skullstripping_segmentation.fastSurferCNN.model`** (`auto`, `T1w`, `T2w`) picks the segmentation model per contrast: `T2w` applies only to T2w images and `T1w` only to T1w images, so a named model never segments the other contrast in a mixed dataset. `auto` follows each image's contrast.
 
 ### Changed
 

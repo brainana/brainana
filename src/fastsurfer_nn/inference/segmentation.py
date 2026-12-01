@@ -46,10 +46,9 @@ logger = logging.getLogger(__name__)
 SEG_MODELS = {
     "T1w": "T1w_seg-ARM2_planexxx.pkl",
     "T2w": "T2w_seg-ARM2_planexxx.pkl",
-    "T2wExvivo": "T2wExvivo_seg-ARM2_planexxx.pkl",
 }
 # Image contrast each model is for: an explicit model only applies to images of its contrast.
-_SEG_MODEL_CONTRAST = {"T1w": "T1w", "T2w": "T2w", "T2wExvivo": "T2w"}
+_SEG_MODEL_CONTRAST = {"T1w": "T1w", "T2w": "T2w"}
 
 
 def resolve_seg_model(
@@ -58,7 +57,7 @@ def resolve_seg_model(
     """The ``SEG_MODELS`` key to segment an image of ``contrast`` with.
 
     ``model`` None or "auto" -> the image's contrast. An explicit model applies only to
-    images of its contrast (T1w -> T1w images; T2w / T2wExvivo -> T2w images); for an
+    images of its contrast (T1w -> T1w images; T2w -> T2w images); for an
     image of another contrast the image's own model is used and that is logged at info
     level, so one setting can steer, e.g., only the T2w images of a mixed dataset.
 
@@ -322,8 +321,7 @@ def run_segmentation(
     Perform multi-class atlas segmentation using fastsurfer_nn.
 
     The model is chosen by image contrast: ``SEG_MODELS[resolve_seg_model(contrast, model)]``
-    -- the image's contrast (T1w, T2w), or ``model`` when it is for that contrast
-    (T2wExvivo must be asked for).
+    -- the image's contrast (T1w, T2w), or ``model`` when it is for that contrast.
 
     This function performs segmentation and generates brain mask, segmentation, and hemisphere mask.
 

@@ -38,7 +38,7 @@ anat:
     method: "fastSurferCNN" 
     fastSurferCNN:
       gpu_device: "auto"  # int (>= -1) or "auto": GPU device ID (-1 = CPU, "auto" = auto-select)
-      model: "auto"  # str: segmentation model ("auto", "T1w", "T2w", "T2wExvivo"). "auto" = the model of the image's contrast (T1w or T2w). A named model applies only to images of its contrast ("T1w" to T1w images; "T2w", "T2wExvivo" to T2w images); images of the other contrast keep their own model. "T2wExvivo" = the ex vivo T2w model, used only when asked for
+      model: "auto"  # str: segmentation model ("auto", "T1w", "T2w"). "auto" = the model of the image's contrast (T1w or T2w). A named model applies only to images of its contrast ("T1w" to T1w images; "T2w" to T2w images); images of the other contrast keep their own model
       batch_size: 8  # int: batch size for inference (>= 1)
       plane_weight_coronal: 0.4  # float: weight for coronal plane (0.0-1.0)
       plane_weight_axial: 0.4  # float: weight for axial plane (0.0-1.0)
