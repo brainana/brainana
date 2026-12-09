@@ -1,0 +1,32 @@
+# Absolute floors for scripts/smoke/check_run.py.
+# Calibrated on the v4.0.0 devtest outputs (sub, ses, seslong; NMT2Sym:res-1),
+# with margin. See docs_temp/smoke_test.md for the values those runs gave.
+
+sanity:
+  brain_volume_cm3: [40, 160]       # macaque brain-mask volume, anat space
+
+quality:
+  dice_anat_template: 0.90          # anat brain mask in template space vs template mask
+  corr_anat_template: 0.75          # anat in template space vs template, inside the template brain
+  func_mask_in_template: 0.95       # fraction of the func brain mask inside the (dilated) template brain
+  tsnr_median: [15, 300]
+  confounds_required:
+    - framewise_displacement
+    - trans_x
+    - trans_y
+    - trans_z
+    - rot_x
+    - rot_y
+    - rot_z
+    - global_signal
+  confounds_required_with_anat:     # tissue signals need an anat segmentation (not for func-only subjects)
+    - csf
+    - white_matter
+
+truth:
+  synthesis_corr_floor: 0.90        # synthesized image vs its run-1 input
+  synthesis_recovery_frac: 0.75     # with a known transform: recover >= 75% of the gap
+                                    # between "not registered" and "perfectly registered"
+
+resources:
+  peak_rss_warn_gib: 30             # the shared box's slice is 50 GiB including page cache

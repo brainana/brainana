@@ -70,3 +70,5 @@ null/
 # Sphinx build output
 doc/_build/
 docs/_build/
+# Smoke-test settings for one machine
+scripts/smoke/local.env

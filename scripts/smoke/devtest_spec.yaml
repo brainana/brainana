@@ -1,0 +1,72 @@
+# Smoke-test dataset (dataset_devtest), built by build_devtest.py from the original devtest data (dataset_devtest_bak).
+#
+# Each subject bundles several edge cases, and its name says which case it stands
+# for. Every file comes from the source dataset: copied, renamed, and in a few
+# cases changed in a known way so the checker has ground truth to compare against.
+# Do not edit the built dataset by hand; change this spec and rebuild.
+#
+#   python scripts/smoke/build_devtest.py --source <dataset_devtest_bak> --dest <dataset_devtest>
+
+version: 2
+
+subjects:
+  noSesT1T2:
+    was: "01"
+    tiers: [quick, full]
+    covers:
+      - no session level
+      - no JSON sidecars at all (TR from header)
+      - T1w with neither qform nor sform (q0/s0)
+      - two T1w runs (synthesis of the main contrast; run-2 is run-1 moved by a known rigid transform)
+      - T2w stored RAS with a 10 degree oblique header (every other file is LAS)
+      - bold without a task entity
+    changes:
+      anat/sub-noSesT1T2_run-2_T1w.nii.gz:
+        from: anat/sub-noSesT1T2_run-1_T1w.nii
+        rigid: {rot_deg: [3.0, -2.0, 1.5], shift_mm: [2.0, -1.5, 1.0], noise_frac: 0.02, seed: 1}
+      anat/sub-noSesT1T2_run-1_T2w.nii.gz:
+        reorient_oblique: {axcodes: RAS, rot_deg: [10.0, 0.0, 0.0]}
+
+  T2only:
+    was: T2w
+    tiers: [quick, full]
+    covers:
+      - T2w-only subject (T2w is the primary contrast)
+      - T2w with neither qform nor sform (q0/s0)
+
+  funcOnly:
+    was: "032183"
+    tiers: [quick, full]
+    covers:
+      - func-only subject (func registered straight to the template)
+      - acq- entity on a bold
+      - uncompressed .nii bold, float32
+      - no SliceTiming, PhaseEncodingDirection k
+      - a copy under derivatives/ that discovery must ignore
+
+  twoSes:
+    was: "032309"
+    tiers: [full]
+    covers:
+      - T1w + T2w in the same session (uncompressed .nii)
+      - a session with func but no anat (ses-002)
+      - T1w whose qform disagrees with its sform (sform is the truth)
+    changes:
+      ses-001/anat/sub-twoSes_ses-001_run-1_T1w.nii:
+        qform_shift: {shift_mm: [15.0, 0.0, 0.0]}
+
+  long3Ses:
+    was: 032309m
+    tiers: [quick, full]
+    covers:
+      - three sessions; base and longitudinal surfaces at session_longitudinal
+      - identical T1w in ses-001 and ses-003 (zero longitudinal rates are correct)
+      - T2w-only session with two T2w runs of different FOV (T2w synthesis)
+      - 3D (single-volume) bold, with an unknown entity test-xxx
+    expect:
+      # The 3D bold is processed to the T1w and template spaces, with no confounds or tSNR.
+      3d_bold: processed_no_confounds
+
+derivatives:
+  # Discovery must skip anything under derivatives/.
+  - {was: "032183", subject: funcOnly}

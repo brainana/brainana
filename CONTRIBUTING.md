@@ -26,6 +26,32 @@ Build docs locally:
 sphinx-build -b html -W --keep-going -c docs docs docs/_build
 ```
 
+## Smoke-testing a dev build
+
+`scripts/smoke/run_smoke.sh` runs the pipeline on a small dataset made for this
+purpose and then checks what it published:
+
+```bash
+scripts/smoke/run_smoke.sh unit     # pytest + BIDS discovery dry run          (~2 min)
+scripts/smoke/run_smoke.sh quick    # + one session_longitudinal run, 4 subjects (~25 min)
+scripts/smoke/run_smoke.sh full     # + all 5 subjects at all 3 synthesis levels (~1h45)
+scripts/smoke/run_smoke.sh check <run_dir>   # re-check a finished run
+```
+
+Run `quick` before you open a PR that touches the pipeline, and `full` before a release.
+Set `BRAINANA_SMOKE_SRC`, `BRAINANA_SMOKE_BIDS` and `BRAINANA_SMOKE_OUT` in the
+environment or in `scripts/smoke/local.env` (not tracked). Set `ENABLE_GPU=0` to test on
+the CPU, and `BRAINANA_IMAGE=<image>` (plus `BRAINANA_FS_LICENSE`) to test a Docker image.
+
+- **Dataset.** `scripts/smoke/build_devtest.py` builds it from `devtest_spec.yaml`, and the
+  runner rebuilds it when the spec changes. Each subject is named for the cases it covers:
+  `noSesT1T2`, `T2only`, `funcOnly`, `twoSes`, `long3Ses`. The dataset's `README.md` lists
+  them all.
+- **Verdict.** Never trust the exit code of `run_brainana.sh`. Each run is judged by
+  `scripts/smoke/check_run.py`, which writes `preprocessed/smoke_report.md` (FAIL rows first).
+  A FAIL means a task failed, an expected output is missing, an image is broken, or a
+  quality floor in `scripts/smoke/thresholds.yaml` was missed.
+
 ## Pull request expectations
 
 - Keep changes scoped and reviewable.
