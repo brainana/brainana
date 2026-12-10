@@ -35,6 +35,7 @@ processing:
   # Method choices
   use_fs_tessellation: false  # Use mri_mc (marching cubes) instead of mri_tesselate
   use_fs_qsphere: true        # Spherical map for the topology fix: true = FreeSurfer mris_sphere -q (as recon-all -qsphere); false = spectral projection
+  final_sphere: fs            # Final ?h.sphere after the topology fix: fs = FreeSurfer mris_sphere (folds relaxed locally); spectral = spectral projection. Template path copies the template's sphere instead.
   use_fs_aparc: false         # Use mapped parcellation instead of FS aparc
   do_surf_reg: false          # Surface registration to fsaverage
   

@@ -81,6 +81,7 @@ def stage(tmp_path, monkeypatch, freesurfer_home):
     monkeypatch.setattr(s12, "mris_remove_intersection", _copy)
     monkeypatch.setattr(s12, "mris_smooth", _copy)
     monkeypatch.setattr(s12, "mris_inflate", _copy)
+    monkeypatch.setattr(s12, "mris_sphere", _copy)
     monkeypatch.setattr(
         s12,
         "spherically_project_surface",

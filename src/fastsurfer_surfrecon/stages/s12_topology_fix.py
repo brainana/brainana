@@ -11,14 +11,14 @@ import shutil
 from .base import HemisphereStage
 from ..wrappers.base import FreeSurferError
 from ..wrappers.mris import mris_fix_topology, mris_remove_intersection
-from ..wrappers.mris import mris_smooth, mris_inflate
+from ..wrappers.mris import mris_smooth, mris_inflate, mris_sphere
 from ..processing.surface_fix import (
     SurfaceInvariantError,
     assert_surface_invariants,
     fix_surface_orientation,
     validate_surface,
 )
-from ..processing.spherical import spherically_project_surface
+from ..processing.spherical import spherically_project_surface, unfold_sphere_file
 from ..processing.topology_fix import repair_surface_pymeshfix
 
 logger = logging.getLogger(__name__)
@@ -66,10 +66,9 @@ class TopologyFix(HemisphereStage):
         self._record = {"mode": None, "pymeshfix": False, "flipped_inside_out": False}
         self._prior = self._read_record()
         # Prepare inputs for topology fix
-        # FreeSurfer's mris_fix_topology expects qsphere.nofix as input.
-        # Our spectral projection (stage 11) creates qsphere.nofix directly, but this
-        # fallback handles edge cases (e.g., if using FreeSurfer qsphere or legacy data
-        # where only sphere exists).
+        # FreeSurfer's mris_fix_topology expects qsphere.nofix as input. Stage 11
+        # writes it (mris_sphere -q, or the spectral projection); this fallback only
+        # covers legacy data where only sphere exists.
         qsphere_nofix = self.hemi_path("qsphere.nofix")
         sphere = self.hemi_path("sphere")
         if not qsphere_nofix.exists() and sphere.exists():
@@ -263,7 +262,7 @@ class TopologyFix(HemisphereStage):
         inflated = self.hemi_path("inflated")
         if orig_regenerated or not inflated.exists():
             logger.info(
-                f"Creating {self.hemi}.inflated from {self.hemi}.smoothwm (inflate2, {self.config.processing.inflate2_iterations or 'default'} iterations)..."
+                f"Creating {self.hemi}.inflated from {self.hemi}.smoothwm ({self.config.processing.inflate_iterations or 'default'} iterations)..."
             )
             mris_inflate(
                 input_surf=smoothwm,
@@ -274,20 +273,37 @@ class TopologyFix(HemisphereStage):
                 subject_dir=self.sd.subject_dir,
             )
 
-        # Step 8: Re-create sphere from smoothwm after topology fix
-        # So sphere has the same vertex count as orig/smoothwm/white/pial (post-fix mesh).
+        # Step 8: the final spherical map of the post-fix mesh (same vertices as
+        # orig/smoothwm/white/pial). qsphere is a copy of it: written last, it
+        # marks this stage complete (see expected_outputs).
         smoothwm = self.hemi_path("smoothwm")
         sphere = self.hemi_path("sphere")
         qsphere = self.hemi_path("qsphere")
 
-        logger.info(
-            f"Re-creating {self.hemi}.sphere from {self.hemi}.smoothwm (post-topology-fix)..."
-        )
-        spherically_project_surface(
-            input_path=smoothwm,
-            output_path=sphere,
-            threads=self.threads,
-        )
+        if self.config.processing.final_sphere == "fs":
+            logger.info(
+                f"Creating {self.hemi}.sphere from {self.hemi}.inflated (mris_sphere)..."
+            )
+            mris_sphere(
+                input_surf=inflated,
+                output_surf=sphere,
+                seed=1234,
+                log_file=self.config.log_file,
+                subject_dir=self.sd.subject_dir,
+            )
+            # mris_sphere can stall with a few folded patches; relax them locally.
+            self._record["final_sphere"] = {"method": "fs", **unfold_sphere_file(sphere)}
+        else:
+            logger.info(
+                f"Creating {self.hemi}.sphere from {self.hemi}.smoothwm (spectral projection)..."
+            )
+            spherically_project_surface(
+                input_path=smoothwm,
+                output_path=sphere,
+                threads=self.threads,
+            )
+            self._record["final_sphere"] = {"method": "spectral"}
+        self._write_record()
         shutil.copy(sphere, qsphere)
 
     def _try_repair(self, premesh, pymeshfix_out):

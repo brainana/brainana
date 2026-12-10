@@ -70,6 +70,7 @@ path (s08–s12 on the left) exactly as before.
         ▼
    template_surface on?
      no ─► s08 tessellate ─► s09 smooth ─► s10 inflate ─► s11 qsphere ─► s12 topology fix
+                                                                         (+ final sphere, §3.7)
      yes (s08–s12 disable themselves)
         ▼
  ★ s12b TemplateInit
@@ -79,7 +80,7 @@ path (s08–s12 on the left) exactly as before.
        ─► subject scanner RAS ─► orig.mgz surface RAS           = orig.nofix
      mris_remove_intersection ─► orig ; orientation check
      mris_smooth ─► smoothwm (= smoothwm.nofix) ; mris_inflate ─► inflated, sulc
-     template surf/?h.sphere ─► sphere, qsphere, qsphere.nofix (copied: shared mesh)
+     template surf/?h.sphere ─► sphere, qsphere, qsphere.nofix (copied: shared mesh; §3.7)
      template label/?h.V1.label ─► label/?h.template.V1.label
         │
         ▼
@@ -243,6 +244,43 @@ The base is reconstructed with the template (option-2 registration, since `recon
 passes no transform). s00 seeds each timepoint from the base's surfaces and now also copies
 `label/?h.template.V1.label` when present, so timepoints hold the same vertices. Timepoints
 never warp anything, so `validate_template_init` does not require a transform for them.
+
+### 3.7 The spherical map (`?h.sphere`)
+
+Up to 4.0.0 every `?h.sphere` was a spectral projection: 3 Laplace–Beltrami eigenfunctions plus
+3 mean-curvature-flow steps (`processing/spherical.py`). It has no area term and squeezes the
+frontal and occipital poles. Measured as log2(share of sphere / share of midthickness area) over
+cortex, the 5th…95th percentile is −5…+1.6, with 38–47% of cortex squeezed more than 2×. That
+holds for all 5 template folders in `macaque_template_surfaces`, whose `sphere` was a copy of
+`qsphere.nofix`, and so for every template-path subject (all 181 PRIME-DE v3.1.0 subjects
+carried it byte-for-byte). Nothing inside brainana used the sphere, but surface registration
+and resampling through it did: human_mac 4.2 cross-species MSM was distorted by it.
+
+Fix (2026-12):
+
+- **Template path:** `template_zoo/fastsurfer/sub-NMT2Sym/surf/?h.sphere` is now the regular
+  icosahedral sphere of the CIVET mesh. The mesh is an exact ico6 subdivision: 12 degree-5
+  vertices and the rest degree 6. The sphere is rebuilt from the connectivity alone, with no
+  parameters, and it is one-to-one. It measures −0.36…+0.28 and 1% squeezed, with shear
+  log2(λ1/λ2) 1.1, unchanged. Subjects still copy it, so correspondence stays the identity.
+  Against 6 PRIME-DE subjects' own midthickness it measures about −0.95…+0.75.
+- **Tessellation path:** s12 step 8 runs `mris_sphere -seed 1234 inflated sphere` as
+  `recon-all -sphere` does, when the library key `processing.final_sphere` is `fs` (the
+  default; `spectral` restores the old map; brainana does not expose it). `mris_sphere` can stall with folded patches: on the D99 template,
+  1.3% (lh) and 0.5% (rh) of triangles. `-remove_negative 1` did not clear them, and a more
+  inflated input only reduced them. So `unfold_sphere_file` relaxes those patches locally:
+  - gnomonic projection, a Tutte solve with the surrounding ring fixed, then back-projection;
+  - the patch grows until no folds remain;
+  - nothing outside the patches moves.
+
+  `scripts/?h.topology_fix.json` records `final_sphere` (method, folded triangles,
+  vertices moved). `qsphere` stays a copy of `sphere`, because it is s12's completion marker.
+- **QC:** `scripts/surface_qc.json` has a `sphere` block per hemisphere: area log2 p5/p50/p95,
+  the share squeezed or stretched by more than 2×, and folded triangles.
+
+The template-repo scripts and the comparison of candidates live outside brainana:
+`macaque/NMT_surf_recon/6_make_sphere.py`, `7_sphere_qc.py`, and the page
+`prep_test/brainana_test/preproc/sphere_fix/index.html`.
 
 ## 4. Provenance
 

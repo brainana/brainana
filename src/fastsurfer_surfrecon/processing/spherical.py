@@ -4,6 +4,7 @@ Spherical projection and registration utilities.
 Provides functions for:
 - Spectral spherical projection (alternative to FreeSurfer qsphere)
 - Sphere rotation alignment
+- Removing folded triangles from a sphere, and measuring its area distortion (QC)
 
 Based on original spherically_project.py and rotate_sphere.py from FastSurfer.
 """
@@ -12,6 +13,7 @@ Based on original spherically_project.py and rotate_sphere.py from FastSurfer.
 # Licensed under the Apache License, Version 2.0
 
 from pathlib import Path
+from typing import Optional
 import logging
 
 import nibabel.freesurfer.io as fs
@@ -280,9 +282,147 @@ def compute_sphere_rotation(
     logger.info(f"Saved angles to: {output_path}")
 
 
+def folded_faces(vertices: npt.NDArray, faces: npt.NDArray) -> npt.NDArray:
+    """Faces of a sphere whose normal points inward (or that have zero area)."""
+    v = vertices - vertices.mean(0)
+    n = np.cross(v[faces[:, 1]] - v[faces[:, 0]], v[faces[:, 2]] - v[faces[:, 0]])
+    return np.einsum("ij,ij->i", n, v[faces].mean(1)) <= 0
+
+
+def unfold_sphere(
+    vertices: npt.NDArray, faces: npt.NDArray, margin: int = 2, max_rounds: int = 40
+) -> tuple[npt.NDArray, int, int]:
+    """Remove folded triangles from a sphere by local relaxation.
+
+    ``mris_sphere`` can stall with a few folded patches (seen on the D99 template:
+    0.5-1.3% of triangles; ``-remove_negative`` did not clear them). Each round takes
+    the folded triangles' vertices plus ``margin`` rings (one more every round), and
+    for each connected patch: gnomonic projection onto the tangent plane at the patch
+    centre (great circles become straight lines), a uniform-weight harmonic (Tutte)
+    solve for the patch vertices with the ring around the patch held fixed, and
+    projection back onto the sphere. Tutte's theorem makes the patch fold-free once its
+    fixed boundary is convex in that plane, which growing the patch reaches. Vertices
+    outside the patches do not move.
+
+    Returns ``(vertices, number of vertices moved, rounds used)``; moved vertices are
+    put back on the sphere's mean radius about its centre, all others are returned as is.
+    """
+    import scipy.sparse as sp
+    from scipy.sparse.csgraph import connected_components
+    from scipy.sparse.linalg import spsolve
+
+    centre = vertices.mean(0)
+    radius = float(np.linalg.norm(vertices - centre, axis=1).mean())
+    x = vertices - centre
+    x = x / np.linalg.norm(x, axis=1)[:, None]
+    n = len(x)
+    e = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    adj = sp.coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n)).tocsr()
+    adj = ((adj + adj.T) > 0).astype(float).tocsr()
+    deg = np.asarray(adj.sum(1)).ravel()
+    moved = np.zeros(n, bool)
+    for rnd in range(max_rounds):
+        bad = folded_faces(x, faces)
+        if not bad.any():
+            out = np.array(vertices, dtype=float, copy=True)
+            out[moved] = x[moved] * radius + centre
+            return out, int(moved.sum()), rnd
+        sel = np.zeros(n, bool)
+        sel[faces[bad].ravel()] = True
+        for _ in range(margin + rnd):
+            sel |= (adj @ sel.astype(float)) > 0
+        ids = np.where(sel)[0]
+        ncomp, lab = connected_components(adj[sel][:, sel], directed=False)
+        for c in range(ncomp):
+            pv = ids[lab == c]
+            ring = np.setdiff1d(adj[pv].indices, pv)
+            ctr = x[pv].mean(0)
+            ctr /= np.linalg.norm(ctr)
+            e1 = np.cross(ctr, [1.0, 0.0, 0.0] if abs(ctr[0]) < 0.9 else [0.0, 1.0, 0.0])
+            e1 /= np.linalg.norm(e1)
+            e2 = np.cross(ctr, e1)
+            allv = np.concatenate([pv, ring])
+            p = x[allv] / (x[allv] @ ctr)[:, None]
+            uv = np.stack([p @ e1, p @ e2], 1)
+            m = len(pv)
+            a = adj[pv][:, allv].tocoo()
+            lap = sp.csr_matrix((-a.data, (a.row, a.col)), shape=(m, len(allv)))
+            lap = lap + sp.csr_matrix((deg[pv], (np.arange(m), np.arange(m))), shape=(m, len(allv)))
+            li, lb = lap[:, :m].tocsc(), lap[:, m:]
+            sol = np.column_stack([spsolve(li, -lb @ uv[m:, k]) for k in range(2)])
+            q = ctr + sol[:, :1] * e1 + sol[:, 1:] * e2
+            x[pv] = q / np.linalg.norm(q, axis=1)[:, None]
+            moved[pv] = True
+    raise RuntimeError(
+        f"unfold_sphere: {int(folded_faces(x, faces).sum())} folded triangles left "
+        f"after {max_rounds} rounds"
+    )
+
+
+def unfold_sphere_file(path: Path) -> dict:
+    """Unfold a sphere file in place if it has folded triangles; return a record."""
+    v, f, meta = fs.read_geometry(path, read_metadata=True)
+    n_folded = int(folded_faces(v, f).sum())
+    record = {"folded_triangles": n_folded, "vertices_moved": 0}
+    if n_folded:
+        v, n_moved, rounds = unfold_sphere(v, f)
+        fs.write_geometry(path, v, f, volume_info=meta)
+        record.update(vertices_moved=n_moved, rounds=rounds)
+        logger.info(
+            f"{path.name}: unfolded {n_folded} folded triangles by moving "
+            f"{n_moved} vertices ({rounds} rounds)"
+        )
+    return record
+
+
+def sphere_distortion(sphere: Path, white: Path, pial: Path, cortex_label: Optional[Path] = None) -> dict:
+    """How faithfully a sphere represents cortical area, for QC.
+
+    Per vertex: log2(share of sphere area / share of midthickness area), area-weighted
+    percentiles over cortex (0 = faithful, -1 = squeezed into half the sphere area its
+    cortex deserves), the share of cortex squeezed or stretched by more than 2x, and
+    the share of folded sphere triangles.
+    """
+
+    def vertex_area(v, f):
+        t = 0.5 * np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1)
+        out = np.zeros(len(v))
+        for k in range(3):
+            np.add.at(out, f[:, k], t / 3)
+        return out
+
+    s, f = fs.read_geometry(sphere)
+    w, _ = fs.read_geometry(white)
+    p, _ = fs.read_geometry(pial)
+    am, asph = vertex_area((w + p) / 2, f), vertex_area(s - s.mean(0), f)
+    ctx = np.ones(len(s), bool)
+    if cortex_label is not None and Path(cortex_label).exists():
+        ctx[:] = False
+        ctx[fs.read_label(cortex_label)] = True
+    k = ctx & (am > 0) & (asph > 0)
+    r = np.log2((asph[k] / asph[k].sum()) / (am[k] / am[k].sum()))
+    wt = am[k]
+    order = np.argsort(r)
+    cw = np.cumsum(wt[order]) / wt.sum()
+    pct = {
+        f"area_log2_p{q}": round(float(r[order][min(np.searchsorted(cw, q / 100), len(r) - 1)]), 3)
+        for q in (5, 50, 95)
+    }
+    return {
+        **pct,
+        "cortex_squeezed_gt2x": round(float(wt[r < -1].sum() / wt.sum()), 4),
+        "cortex_stretched_gt2x": round(float(wt[r > 1].sum() / wt.sum()), 4),
+        "folded_triangles": int(folded_faces(s, f).sum()),
+    }
+
+
 __all__ = [
     "spherically_project",
     "compute_rotation_angles",
     "spherically_project_surface",
     "compute_sphere_rotation",
+    "folded_faces",
+    "unfold_sphere",
+    "unfold_sphere_file",
+    "sphere_distortion",
 ]

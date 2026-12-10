@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`?h.sphere` now represents cortical area faithfully.** It used to be a quick spectral projection that squeezed the frontal and occipital poles more than 10×. Template-path subjects now get the NMT2Sym template's icosahedral sphere, and tessellated subjects get FreeSurfer `mris_sphere`. Re-run anything computed through the old sphere, such as surface registration or resampling.
+
 
 ## [4.0.0] - 2026-11-30
 

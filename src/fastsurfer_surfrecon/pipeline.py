@@ -304,6 +304,7 @@ class ReconSurfPipeline:
         """
         import json
 
+        from .processing.spherical import sphere_distortion
         from .processing.surface_fix import validate_surface
 
         try:
@@ -333,6 +334,14 @@ class ReconSurfPipeline:
                 thickness = self._thickness_summary(hemi)
                 if thickness is not None:
                     report.setdefault("thickness", {})[hemi] = thickness
+
+                # How faithfully ?h.sphere represents cortical area.
+                surf = {n: self.sd.surf_dir / f"{hemi}.{n}" for n in ("sphere", "white", "pial")}
+                if all(p.exists() for p in surf.values()):
+                    report.setdefault("sphere", {})[hemi] = sphere_distortion(
+                        surf["sphere"], surf["white"], surf["pial"],
+                        self.sd.label_dir / f"{hemi}.cortex.label",
+                    )
 
             out = self.sd.scripts_dir / "surface_qc.json"
             out.parent.mkdir(parents=True, exist_ok=True)

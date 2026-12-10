@@ -170,6 +170,14 @@ class ProcessingConfig(BaseModel):
         default=True,
         description="Use FreeSurfer's quasi-homeomorphic sphere (mris_sphere -q, as recon-all -qsphere) instead of the spectral projection",
     )
+    # The final ?h.sphere after the topology fix (tessellation path only; the
+    # template path copies the template's sphere). The spectral projection has
+    # no area term and squeezes the frontal/occipital poles >10x; mris_sphere
+    # keeps area close to the cortex. Defaulted so existing configs load.
+    final_sphere: Literal["fs", "spectral"] = Field(
+        default="fs",
+        description="Final spherical map: 'fs' = FreeSurfer mris_sphere (as recon-all -sphere), with any folded triangles relaxed locally; 'spectral' = spectral projection (previous behaviour)",
+    )
     use_fs_aparc: bool = Field(
         description="Use FreeSurfer aparc instead of mapped parcellation"
     )

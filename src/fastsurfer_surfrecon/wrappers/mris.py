@@ -306,6 +306,50 @@ def mris_sphere_quick(
     return output_surf
 
 
+def mris_sphere(
+    input_surf: Path,
+    output_surf: Path,
+    seed: int = 1234,
+    log_file: Optional[Path] = None,
+    subject_dir: Optional[Path] = None,
+) -> Path:
+    """
+    Final spherical map, as ``recon-all -sphere`` makes it.
+
+    Runs ``mris_sphere -seed <seed> <inflated> <sphere>``. It unfolds the inflated
+    surface onto the sphere while keeping area and distances (measured on
+    ``?h.smoothwm`` in the same folder) close to the cortex.
+
+    Parameters
+    ----------
+    input_surf : Path
+        Inflated surface (``?h.inflated``)
+    output_surf : Path
+        Output spherical map (``?h.sphere``)
+    seed : int, default=1234
+        Random seed (recon-all passes one under -norandomness)
+    log_file : Path, optional
+        Log file path
+    subject_dir : Path, optional
+        Subject directory. If provided, converts paths to relative from subject_dir.
+
+    Returns
+    -------
+    Path
+        Output surface path
+    """
+    if subject_dir:
+        subject_dir = Path(subject_dir).resolve()
+        input_surf = to_relative_path(input_surf, subject_dir)
+        output_surf = to_relative_path(output_surf, subject_dir)
+
+    cmd = ["mris_sphere", "-seed", str(seed), str(input_surf), str(output_surf)]
+    run_fs_command(
+        cmd, log_file=log_file, subject_dir=subject_dir, expect_outputs=[output_surf]
+    )
+    return output_surf
+
+
 def mris_place_surface(
     input_surf: Path,
     output_surf: Path,

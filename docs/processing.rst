@@ -287,7 +287,9 @@ Starting surface: tessellation
    With ``template_surface.enabled: false`` (the 3.0.0 behavior), the
    white-matter segmentation is tessellated and its topology corrected with
    FreeSurfer (``mris_sphere -q``, ``mris_fix_topology``), with extra repair
-   steps for defects common in macaque data.
+   steps for defects common in macaque data. The spherical map
+   (``?h.sphere``) is then made with ``mris_sphere``; on the template
+   starting surface, it is the template's sphere.
 
 ``fix_V1_WM``
    ``fastSurferCNN.fix_V1_WM`` (default ``"auto"``) fills thin V1 white

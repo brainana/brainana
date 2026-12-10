@@ -9,7 +9,7 @@ template prior shares this vertex numbering, so labels defined here index the sa
 | File | Use |
 |---|---|
 | `surf/{lh,rh}.white` | Starting white surface. It is carried into each subject by the subject-to-NMT2Sym registration |
-| `surf/{lh,rh}.sphere` | Spherical map. It is copied to each subject, since the mesh is shared |
+| `surf/{lh,rh}.sphere` | Spherical map: the regular icosahedral sphere of the (CIVET) mesh. It is copied to each subject, since the mesh is shared |
 | `label/{lh,rh}.V1.label` | V1 vertices. Their white surface is held at the template (not moved by white-surface placement) |
 | `label/{lh,rh}.aparc.ARM2atlas.mapped.annot` | ARM2 parcellation on the template surface (surface registration) |
 
