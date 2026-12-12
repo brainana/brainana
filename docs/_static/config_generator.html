@@ -206,6 +206,14 @@ button#generate:hover{background:var(--sidebar-head);color:var(--purple-dark);bo
             <div class="param-block">
                 <div class="param-row">
                     <span class="param-check"></span>
+                    <label for="general_keep_intermediates">keep_intermediates</label>
+                    <span class="param-control"><input type="checkbox" id="general_keep_intermediates" name="general_keep_intermediates"></span>
+                </div>
+                <span class="help-text">keep each step's large intermediate files (warps, bias fields) in the work directory for debugging; off deletes them once the step's outputs exist</span>
+            </div>
+            <div class="param-block">
+                <div class="param-row">
+                    <span class="param-check"></span>
                     <label for="general_gpu_device">gpu_device</label>
                     <span class="param-control">
                         <input type="text" id="general_gpu_device" name="general_gpu_device" value="auto">
@@ -1147,6 +1155,7 @@ button#generate:hover{background:var(--sidebar-head);color:var(--purple-dark);bo
             general: {
                 verbose: 2,
                 anat_only: false,
+                keep_intermediates: false,
                 gpu_device: "auto"
             },
             bids_filtering: {
@@ -1618,6 +1627,7 @@ button#generate:hover{background:var(--sidebar-head);color:var(--purple-dark);bo
             // General
             config.general.verbose = parseInt(document.getElementById('general_verbose').value);
             config.general.anat_only = document.getElementById('general_anat_only').checked;
+            config.general.keep_intermediates = document.getElementById('general_keep_intermediates').checked;
             const gpuDeviceVal = document.getElementById('general_gpu_device').value.trim();
             if (gpuDeviceVal === '' || ['auto', 'cuda', 'gpu'].includes(gpuDeviceVal.toLowerCase())) {
                 config.general.gpu_device = 'auto';

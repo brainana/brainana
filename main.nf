@@ -150,7 +150,9 @@ workflow {
     if (use_gpu) {
         log.info "GPU slots: GPU(s) ${gpu_ids.join(', ')} x ${params.max_jobs_per_gpu ?: 1} job(s) each"
     }
-    
+    // How tasks receive their inputs: nextflow.config probes the work dir for symlinks.
+    log.info "Work dir: inputs staged by ${params.stage_in_mode ?: 'copy'}"
+
     // ============================================
     // FUNC-ONLY RUN ON EARLIER ANATOMICAL OUTPUTS (--anat_from)
     // ============================================

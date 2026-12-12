@@ -57,6 +57,12 @@ def validate_config(config: Dict[str, Any]) -> Dict[str, Any]:
     anat_config = validated_config.get("anat", {})
 
     validate_gpu_device(validated_config.get("general", {}).get("gpu_device", "auto"))
+    keep_intermediates = validated_config.get("general", {}).get("keep_intermediates", False)
+    if keep_intermediates is not None and not isinstance(keep_intermediates, bool):
+        raise ValueError(
+            "general.keep_intermediates must be true or false, "
+            f"got: {keep_intermediates!r}"
+        )
     validate_func_config(func_config)
     validate_anat_config(anat_config)
     validate_slice_timing_config(func_config.get("slice_timing_correction", {}))

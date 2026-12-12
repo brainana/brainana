@@ -11,7 +11,7 @@ import logging
 import os
 import shutil
 import sys
-from typing import Callable, Dict, Any, Optional, Union
+from typing import Callable, Dict, Any, List, Optional, Union
 
 from .bids import get_filename_stem
 from ..config.config_io import load_yaml_config
@@ -131,6 +131,120 @@ def create_output_link(source_file, target_file):
         # Symlink not possible: filesystem doesn't support symlinks (EOPNOTSUPP),
         # cross-device link, or any other failure. Fall back to copy.
         shutil.copy2(str(source_resolved), str(target_path))
+
+
+def _link_chain_targets(link: Path) -> List[Path]:
+    """Every path a symlink leads through, ending at the real file (absolute, unresolved hops)."""
+    hops = []
+    current = link
+    for _ in range(40):  # same bound as the kernel's symlink loop limit
+        if not current.is_symlink():
+            break
+        target = Path(os.readlink(current))
+        current = Path(os.path.normpath(current.parent / target))
+        hops.append(current)
+    try:
+        hops.append(link.resolve(strict=True))
+    except OSError:
+        pass
+    return hops
+
+
+def prune_task_scratch(
+    config: Dict[str, Any],
+    patterns: List[str],
+    scratch_dir: Union[str, Path] = "work",
+    task_dir: Union[str, Path] = ".",
+) -> int:
+    """Delete large intermediates a step left in its scratch dir, once its outputs exist.
+
+    Call at the very end of a process script. Removes the files under ``scratch_dir``
+    that match ``patterns`` (globs relative to ``scratch_dir``), except any file that a
+    link elsewhere in the task dir leads to: outputs made by :func:`create_output_link`
+    point into ``scratch_dir``, so an output is never removed even if a pattern matches it.
+    Nothing outside ``scratch_dir`` is touched, and links are removed, never followed.
+
+    Skipped entirely when ``general.keep_intermediates`` is true, to keep everything
+    for debugging. Never fails the task: a file that cannot be removed is left in place.
+
+    Returns:
+        Bytes freed.
+    """
+    keep_value = config_value(config, "general.keep_intermediates", False)
+    if keep_value is True or str(keep_value).strip().lower() in ("true", "1", "yes"):
+        return 0
+
+    task = Path(os.path.abspath(task_dir))
+    scratch = Path(os.path.abspath(task / scratch_dir))
+    if not scratch.is_dir() or scratch.is_symlink():
+        return 0
+
+    # Everything an output (or any other link outside scratch) leads to.
+    kept_files = set()
+    kept_dirs = set()
+    for root, dirs, files in os.walk(task):
+        root_path = Path(root)
+        if root_path == scratch:
+            dirs[:] = []
+            continue
+        for name in dirs + files:
+            entry = root_path / name
+            if not entry.is_symlink():
+                continue
+            for hop in _link_chain_targets(entry):
+                (kept_dirs if hop.is_dir() else kept_files).add(Path(os.path.abspath(hop)))
+        # os.walk does not descend into symlinked dirs; their targets were recorded above.
+
+    def is_kept(path: Path) -> bool:
+        if path in kept_files:
+            return True
+        return any(path == d or d in path.parents for d in kept_dirs)
+
+    real_scratch = os.path.realpath(scratch)
+
+    def inside_scratch(path: Path) -> bool:
+        # Lexically under scratch AND physically there: a glob through a symlinked
+        # folder must not reach files outside this task.
+        if scratch not in path.parents:
+            return False
+        real_parent = os.path.realpath(path.parent)
+        return real_parent == real_scratch or real_parent.startswith(real_scratch + os.sep)
+
+    freed = 0
+    for pattern in patterns:
+        for match in sorted(scratch.glob(pattern)):
+            match = Path(os.path.abspath(match))
+            if not inside_scratch(match):
+                continue
+            candidates = [match]
+            if match.is_dir() and not match.is_symlink():
+                candidates = [
+                    Path(r) / f for r, _, fs in os.walk(match) for f in fs
+                ]
+            for path in candidates:
+                if is_kept(path) or not inside_scratch(path):
+                    continue
+                try:
+                    size = path.lstat().st_size
+                    path.unlink()
+                    freed += size
+                except OSError:
+                    pass
+    # Drop directories the pruning emptied (deepest first); never a kept one.
+    for root, dirs, files in os.walk(scratch, topdown=False):
+        root_path = Path(root)
+        if root_path == scratch or is_kept(root_path):
+            continue
+        try:
+            root_path.rmdir()
+        except OSError:
+            pass
+    if freed:
+        logging.getLogger(__name__).info(
+            "Removed %.1f MB of intermediates from %s (keep them with general.keep_intermediates: true)",
+            freed / 1024**2, scratch_dir,
+        )
+    return freed
 
 
 def load_config(config_file_path: Union[str, Path]) -> Dict[str, Any]:

@@ -443,6 +443,11 @@ create_output_link(result.output_file, bids_output_filename)
 
 # Save metadata
 save_metadata(result.metadata)
+
+# Free this step's large intermediates now that its outputs exist
+# (general.keep_intermediates: true keeps them; outputs are never removed).
+from nhp_mri_prep.utils.nextflow import prune_task_scratch
+prune_task_scratch(config, ["*_bias_field.nii.gz", "input_n4_prepared.nii.gz"])
 EOF
     """
 }
@@ -592,6 +597,11 @@ process FUNC_COMPUTE_CONFORM {
     
     # Save metadata
     save_metadata(result.metadata)
+    
+    # Free this step's large intermediates now that its outputs exist
+    # (general.keep_intermediates: true keeps them; outputs are never removed).
+    from nhp_mri_prep.utils.nextflow import prune_task_scratch
+    prune_task_scratch(config, ["template_padded*.nii.gz", "brain_for_conform.nii.gz"])
     EOF
     """
 }
@@ -882,6 +892,11 @@ process FUNC_COMPUTE_BRAIN_MASK {
     
     # Save metadata
     save_metadata(result.metadata)
+    
+    # Free this step's large intermediates now that its outputs exist
+    # (general.keep_intermediates: true keeps them; outputs are never removed).
+    from nhp_mri_prep.utils.nextflow import prune_task_scratch
+    prune_task_scratch(config, ["pass1", "pass2", "pass2_n4"])
     EOF
     """
 }
@@ -1999,6 +2014,9 @@ if not mask.exists() or '.dummy' in str(mask).lower() or mask.stat().st_size == 
 
 # 2. Output basename mirrors the staged BOLD: swap the BOLD modality tail for the tSNR map suffix.
 out_name = bold_4d.name.replace('_bold.nii.gz', '_stat-tsnr_boldmap.nii.gz')
+# The BOLD may be staged as a link to the upstream file: never write onto it.
+if out_name == bold_4d.name:
+    raise SystemExit(f"tSNR: BOLD input {bold_4d.name} does not end in _bold.nii.gz")
 
 result = compute_tsnr_run(
     bold_4d,

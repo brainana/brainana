@@ -26,6 +26,8 @@ runs
 # users (set by hardware detection / config-parse).
 gpu_count
 max_jobs_per_gpu
+# Set by nextflow.config's work-dir probe (symlink | copy), shown in the run banner.
+stage_in_mode
 
 # Deprecated: no longer a param (GPU use follows general.gpu_device). Still tolerated so old
 # command lines run; main.nf warns that it is ignored.

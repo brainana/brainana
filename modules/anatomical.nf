@@ -121,6 +121,11 @@ save_metadata(result.metadata)
 # Write the appropriate path to file for Nextflow value output
 with open('bids_name.txt', 'w') as f:
     f.write(bids_name_for_downstream)
+
+# Free this step's large intermediates now that its outputs exist
+# (general.keep_intermediates: true keeps them; outputs are never removed).
+from nhp_mri_prep.utils.nextflow import prune_task_scratch
+prune_task_scratch(config, ["*_coreg_registered.nii.gz"])
 PYTHON_EOF
     """
 }
@@ -287,6 +292,11 @@ if "template_resampled" in result.additional_files:
 
 # Save metadata
 save_metadata(result.metadata)
+
+# Free this step's large intermediates now that its outputs exist
+# (general.keep_intermediates: true keeps them; outputs are never removed).
+from nhp_mri_prep.utils.nextflow import prune_task_scratch
+prune_task_scratch(config, ["template_padded*.nii.gz", "brain_for_conform.nii.gz", "brain_for_reg.nii.gz"])
 EOF
     """
 }
@@ -387,6 +397,11 @@ else:
 # Save metadata
 with open('metadata.json', 'w') as f:
     json.dump(result.metadata, f, indent=2)
+
+# Free this step's large intermediates now that its outputs exist
+# (general.keep_intermediates: true keeps them; outputs are never removed).
+from nhp_mri_prep.utils.nextflow import prune_task_scratch
+prune_task_scratch(config, ["*_bias_field.nii.gz", "input_n4_prepared.nii.gz"])
 PYTHON_EOF
     """
 }
@@ -546,6 +561,11 @@ if "atlas_lut" in result.additional_files:
 
 # Save metadata
 save_metadata(result.metadata)
+
+# Free this step's large intermediates now that its outputs exist
+# (general.keep_intermediates: true keeps them; outputs are never removed).
+from nhp_mri_prep.utils.nextflow import prune_task_scratch
+prune_task_scratch(config, ["template_prior", "pre_inference_n4"])
 EOF
     """
 }
@@ -692,9 +712,11 @@ if expected_abs.exists() or expected_abs.is_symlink():
     elif expected_abs.is_dir():
         shutil.rmtree(expected_abs)
 
-# Always copy the directory (not symlink) to ensure actual content is moved
+# Move, not copy: both sides live in this task's directory, so this is a rename
+# rather than a second copy of the whole subject tree. work/ is declared by no
+# output: block (the longitudinal and base reconstructions do the same).
 import shutil
-shutil.copytree(output_abs, expected_abs, dirs_exist_ok=True)
+shutil.move(str(output_abs), str(expected_abs))
 
 # Verify the expected path exists (check relative path for Nextflow)
 if not expected_path.exists():
@@ -719,6 +741,11 @@ except Exception as exc:
 
 # Save metadata
 save_metadata(result.metadata)
+
+# Free this step's large intermediates now that its outputs exist
+# (general.keep_intermediates: true keeps them; outputs are never removed).
+from nhp_mri_prep.utils.nextflow import prune_task_scratch
+prune_task_scratch(config, ["surface_prior_registration/*.nii.gz"])
 EOF
     """
 }
@@ -1021,6 +1048,11 @@ for key, bids_filename, skull_stripped, roi_type in derivative_names:
             print('WARNING: could not write sidecar for ' + dst.name + ': ' + str(exc))
 
 save_metadata(result.metadata)
+
+# Free this step's large intermediates now that its outputs exist
+# (general.keep_intermediates: true keeps them; outputs are never removed).
+from nhp_mri_prep.utils.nextflow import prune_task_scratch
+prune_task_scratch(config, ["base_segmentation/template_prior", "base_segmentation/pre_inference_n4", "base_registration/*_inverse_warp.nii.gz", "base_registration/*_registered.nii.gz"])
 EOF
     """
 }
@@ -1123,6 +1155,11 @@ if not expected_path.exists():
     raise FileNotFoundError('Base reconstruction not found at ' + str(expected_path))
 
 save_metadata(result.metadata)
+
+# Free this step's large intermediates now that its outputs exist
+# (general.keep_intermediates: true keeps them; outputs are never removed).
+from nhp_mri_prep.utils.nextflow import prune_task_scratch
+prune_task_scratch(config, ["surface_prior_registration/*.nii.gz"])
 EOF
     """
 }
@@ -1576,6 +1613,11 @@ if not ref_from_anat_reg_path.exists():
 
 # Save metadata
 save_metadata(result.metadata)
+
+# Free this step's large intermediates now that its outputs exist
+# (general.keep_intermediates: true keeps them; outputs are never removed).
+from nhp_mri_prep.utils.nextflow import prune_task_scratch
+prune_task_scratch(config, ["anat_registered_tmean.nii.gz", "anat2template_registered.nii.gz"])
 EOF
     """
 }
@@ -2374,6 +2416,11 @@ save_metadata({
     "registration_transform": str(Path('${registration_transform}')),
     "template_name": template_name
 })
+
+# Free this step's large intermediates now that its outputs exist
+# (general.keep_intermediates: true keeps them; outputs are never removed).
+from nhp_mri_prep.utils.nextflow import prune_task_scratch
+prune_task_scratch(config, ["t2w_registered_tmean.nii.gz"])
 EOF
     """
 }
