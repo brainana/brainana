@@ -1,6 +1,6 @@
 """Run-folder safety, exact resume, HDF5 resume cleanup and shipped checkpoints (fastsurfer_nn).
 
-Pins the fixes of the 2026-11 second review (docs_temp/t2w_segmentation_training.md): a fresh
+Pins the fixes of the 2026-11 second review (docs_temp/methods/segmentation_training.md): a fresh
 run into an old OUTPUT_DIR pruned its own checkpoint and overwrote the old best; step2 skipped
 stale/split cleanup when every subject was already in the file; resume restarted the
 augmentation/sampler RNG streams; train/val could overlap after a split change.

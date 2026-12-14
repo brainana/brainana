@@ -29,8 +29,11 @@ checklists in Part 3 every time you make a change.
 
 Plus the **drift guard**: `tests/test_config_consistency.py`.
 
+A CLI-overridable parameter also touches the flag surfaces — `nextflow.config` `params{}`,
+`known_flags.txt` and `USAGE.txt` (see Part 3 and [parameters.md](parameters.md)).
+
 > There is intentionally **no `nextflow_schema.json` / nf-schema plugin** today.
-> The "schema" role is the four surfaces above kept in sync by hand + the test.
+> The "schema" role is the five surfaces above kept in sync by hand + the test.
 > (Adopting nf-schema is the long-term way to collapse surfaces 1–4 into one —
 > see "Future direction" at the end.)
 
@@ -54,6 +57,9 @@ discover_bids_for_nextflow.py  each Nextflow process        (reports)
   → HARD FAIL on bad values     → passes config= into the op functions
 ```
 
+The priority order and the CLI → YAML mapping are owned by
+[parameters.md §2–3](parameters.md#2-parameter-resolution-priority).
+
 Key facts that follow from this diagram:
 
 - **Validation runs once, early**, in `discover_bids_for_nextflow.py` (right after
@@ -69,20 +75,15 @@ Key facts that follow from this diagram:
 ### CLI-overridable vs YAML-only parameters
 
 Most parameters are **YAML-only** (set them in a config file). A small set are also
-**CLI-overridable**, wired through `PARAM_MAPPING` in `param_resolver.groovy`:
+**CLI-overridable**, wired through `PARAM_MAPPING` in `param_resolver.groovy` — the list is
+the CLI → YAML table in [parameters.md §3.4](parameters.md#34-cli--yaml-mapping).
 
-| CLI flag | YAML key |
-|---|---|
-| `--output_space` | `template.output_space` |
-| `--anat_only` | `general.anat_only` |
-| `--subjects` | `bids_filtering.subjects` |
-| `--sessions` | `bids_filtering.sessions` |
-| `--tasks` | `bids_filtering.tasks` |
-| `--runs` | `bids_filtering.runs` |
-
-Workflow-only params (not in YAML) live only in `nextflow.config` `params{}`:
+Workflow-only params (not in YAML) live only in `nextflow.config`:
 `bids_dir`, `output_dir`, `config_file`, `work_dir`, `anat_from`,
-`gpu_count`, `max_jobs_per_gpu`, `python_exe`.
+`gpu_count`, `max_jobs_per_gpu` in the `params{}` block; `stage_in_mode` (the work-dir
+symlink probe, `symlink` | `copy`; the env var `BRAINANA_STAGE_IN_MODE` overrides it) and
+`python_exe` (the detected venv/conda `python3`) are assigned **outside** `params{}`
+(`params.X = …` near the top of the file).
 (Executor limits are **env vars**, not params: `NXF_MAX_CPUS`, `NXF_MAX_MEMORY`.)
 
 ---
@@ -95,14 +96,16 @@ Workflow-only params (not in YAML) live only in `nextflow.config` `params{}`:
 | `src/nhp_mri_prep/config/config_validation.py` | Allowed-value/type/range checks. `validate_config()` dispatches to per-section validators. |
 | `src/nhp_mri_prep/config/config_io.py` | Load/merge/save YAML+JSON; `get_default_config()`, `load_config()`, `_deep_merge()`. |
 | `src/nhp_mri_prep/config/config.py` | `Config` class; `get_config()` (defaults-only global), `set_config()` (seed user config for direct API use). |
+| `src/nhp_mri_prep/config/bids_adapter.py` | `update_config_from_bids_metadata()` — per-run override of `func.slice_timing_correction` from the BOLD sidecar (disables it without valid `SliceTiming`/`RepetitionTime`; otherwise enables it and fills slice times, `tzero`, TR and the slice encoding direction); called from `modules/functional.nf`. |
 | `src/nhp_mri_prep/utils/nextflow.py` | `load_config()` used inside every process (raw YAML load). |
 | `workflows/param_resolver.groovy` | Priority merge, type coercion, `generateEffectiveConfig()`, `PARAM_MAPPING`. |
 | `nextflow.config` | `params{}`, executor/profiles, process resources. |
+| `known_flags.txt` / `USAGE.txt` | Accepted CLI flag names (read by `flags.sh` and `main.nf`) / the human `--help` text. See [parameters.md §5](parameters.md#5-unknown-flag-behavior). |
 | `src/nhp_mri_prep/nextflow_scripts/discover_bids_for_nextflow.py` | Pre-flight: BIDS structure check + `validate_config()` + job discovery. |
 | `docs/_static/config_generator.html` | Interactive config builder (mirrors `defaults.yaml`). |
 | `docs/config_generator.rst` | RTD page introducing the builder (screenshot `docs/_static/pipeline_details/config_generator.png` + feature list); refresh both when the builder's groups or features change. |
 | `docs/usage_notes.rst` / `docs/processing.rst` | User-facing CLI + processing docs. |
-| `tests/test_config_consistency.py` | Drift guard: defaults validate + generator covers every default key. |
+| `tests/test_config_consistency.py` | Drift guard: defaults validate, generator covers every default key with a path-named field, enum options, validator rejections (Part 5). |
 
 ---
 
@@ -117,9 +120,16 @@ Workflow-only params (not in YAML) live only in `nextflow.config` `params{}`:
    Enum-like or typed params **must** be validated (that's what the audit's F5 was).
 3. **`config_generator.html`** — update **all three** sync points (or deliberately
    skip; see "internal parameters" below):
-   - the **form field** (an `<input>`/`<select>` with `id="section_key"`),
-   - the **embedded default object** (the JS `defaultConfig` literal),
+   - the **form field** (an `<input>`/`<select>`) whose `id` is the **full dotted path with
+     dots → underscores** — `anat.skullstripping_segmentation.fastSurferCNN.model` →
+     `id="anat_skullstripping_segmentation_fastSurferCNN_model"`. A key with deliberately
+     no control of its own goes in `GENERATOR_FIELDLESS_KEYS` in the consistency test, with
+     the reason (`test_generator_field_ids_mirror_config_paths`).
+   - the **embedded default object** (the `const defaults = {` literal in the page's script),
    - the **JS field-collection** block (`config.section.key = document.getElementById('…').…`).
+   - For an **enum**, one `<option value="…">` per allowed value, and add the `<select>` id
+     to the `test_generator_offers_every_enum_value` parametrize list (and its
+     `validate_config` branch) so a value the validator accepts cannot be missing from the UI.
 4. **Consumer code** — read it defensively: `config.get("section.key", <default>)`
    (Python `Config`) or `reg_config.get("key", <default>)` (plain dict in a process).
 5. **Docs** — if user-facing, mention it in `docs/processing.rst` (prose) and, if
@@ -131,12 +141,19 @@ Workflow-only params (not in YAML) live only in `nextflow.config` `params{}`:
 Do everything above, **plus**:
 
 7. **`nextflow.config`** — declare it in `params { }` (default `null`).
-8. **`param_resolver.groovy`** — add `'my_param': 'section.key'` to `PARAM_MAPPING`.
-9. **Workflow `.nf`** — read it via the resolver: `getParam(params,'my_param')`,
-   `getParamBool(...)`, `getParamList(...)`, etc.
-10. **`run_brainana.sh` / `entrypoint.sh`** — only if you need an alias
-    (e.g. `--work-dir` ↔ `--work_dir`) or entrypoint-level handling.
-11. **`docs/usage_notes.rst`** — add it to the Command-line arguments section.
+8. **`known_flags.txt`** — add `my_param`. **Required:** `main.nf` rejects every `params.X`
+   not listed there, and a param declared in `params{}` is always present — so a declared
+   param missing from `known_flags.txt` aborts **every** run, not just ones that pass it.
+   The wrappers (`entrypoint.sh`, `run_brainana.sh`) also reject the flag without it.
+9. **`USAGE.txt`** — add it to the `--help` listing (also printed by the unknown-flag error).
+10. **`param_resolver.groovy`** — add `'my_param': 'section.key'` to `PARAM_MAPPING`.
+11. **Workflow `.nf`** — read it via the resolver: `getParam(params,'my_param')`,
+    `getParamBool(...)`, `getParamList(...)`, etc.
+12. **`run_brainana.sh` / `entrypoint.sh`** — only for entrypoint-level handling. Hyphen
+    aliases (`--my-param`) need nothing: `normalize_flag` in `flags.sh` rewrites them for
+    every name in `known_flags.txt`.
+13. **`docs/usage_notes.rst`** — add it to the Command-line arguments section, and the
+    inventory in [parameters.md §3.1](parameters.md#31-nextflow-pipeline-params-canonical-underscore).
 
 ### ✏️ Change an existing parameter
 
@@ -152,7 +169,10 @@ Do everything above, **plus**:
 ### ➖ Remove a parameter
 
 Delete it from: `defaults.yaml`, its validator block, the generator's three sync
-points, the docs, and every consumer (`grep -rn "the_key"`). Run the guard test.
+points (and `GENERATOR_FIELDLESS_KEYS` / the enum parametrize list if it is there), the
+docs, and every consumer (`grep -rn "the_key"`). For a CLI param also: `params{}`,
+`PARAM_MAPPING`, `USAGE.txt`, and `known_flags.txt` last (keeping it there a release longer
+lets old command lines run, as with `use_gpu`). Run the guard test.
 
 ### 🔒 Internal parameter (advanced, **not** user-exposed)
 
@@ -185,7 +205,7 @@ keys to appear in the generator) while leaving an escape hatch.
   falls back to default). That's fine because Python validation already hard-failed
   on the same effective config upstream. Don't rely on Groovy for hard validation.
 
-**To add a new allowed-value check:** find/creat the section's `validate_*`
+**To add a new allowed-value check:** find/create the section's `validate_*`
 function, raise with the standard message, and add a rejection case to the
 `test_validators_reject_bad_values` parametrize list in the consistency test.
 
@@ -206,12 +226,25 @@ It asserts:
 - **`test_generator_covers_every_default_key`** — every leaf key in `defaults.yaml`
   appears somewhere in `config_generator.html`. (This is what would have caught the
   missing `func.confounds` and `fireants_allow_cpu` fields.)
+- **`test_generator_field_ids_mirror_config_paths`** — every leaf has a field whose `id`
+  is its full path with dots → underscores, unless listed in `GENERATOR_FIELDLESS_KEYS`.
+- **`test_every_synthesis_level_validates`** / **`test_generator_offers_every_synthesis_level`**
+  — every `VALID_SYNTHESIS_LEVELS` value validates and has an `<option>`.
+- **`test_generator_offers_every_enum_value`** — same for the other enums in its parametrize
+  list (`anat_primary_modality`, the fastSurferCNN `model`); **add a new enum here**.
+- **`test_longitudinal_*`** (three tests) — `session_longitudinal` requires surface
+  reconstruction; the `longitudinal` subsection rejects bad values and accepts an empty key.
 - **`test_validators_reject_bad_values`** — enum/typed params actually get rejected.
+- **`test_confounds_*`** (four tests) — the `func.confounds` numeric keys accept valid
+  values, reject bad ones and bools, and absent keys are ignored.
 
 **When it fails:**
 - *"generator is missing … X"* → either add X to the generator (all 3 sync points),
   or, if X is intentionally internal, remove it from `defaults.yaml` and give it a
   code default (see Part 3, "internal parameter").
+- *"has no field whose id is the config path for … X"* → rename the field's `id` (and its
+  `getElementById` in the collection block) to the path form, or add X to
+  `GENERATOR_FIELDLESS_KEYS` with the reason it has no control.
 - *"defaults … validate"* → your new validator is stricter than the shipped default,
   or the default value is wrong. Fix one of them.
 
@@ -231,8 +264,12 @@ It asserts:
   checks **format** (regex), while `utils/templates.py` checks **existence** against
   the actual template zoo at resolve time. A value can pass the format check and
   still fail later if that template isn't installed.
-- **No unknown-param detection.** A misspelled `--anat_ony` is silently ignored by
-  Nextflow. Double-check flag spelling; there's no guard for this yet.
+- **Unknown flag names are rejected**, not silently ignored: `entrypoint.sh` (Docker,
+  before any setup), `run_brainana.sh` (before BIDS discovery) and `main.nf` (backstop for
+  direct `nextflow run`) all check against `known_flags.txt`. A misspelled `--anat_ony`
+  aborts with the `USAGE.txt` listing. The flip side: a new param must be added there
+  (Part 3, step 8). Details: [parameters.md §5](parameters.md#5-unknown-flag-behavior).
+  YAML keys are different — validators never reject *unknown* YAML keys (Part 4).
 - **Effective config** is at `<output_dir>/nextflow_reports/config.yaml` — inspect
   it to see exactly what a run resolved to.
 
@@ -243,6 +280,8 @@ It asserts:
 To eliminate hand-syncing entirely, promote `defaults.yaml` to a real schema (typed
 comments or a sibling `nextflow_schema.json`) and **generate** the other surfaces
 from it: the generator fields, a published "Parameters" doc page, and the validator's
-allowed-values. Adopting **nf-schema** (`validateParameters()`) would additionally
-give typed validation and unknown-parameter detection at the Nextflow boundary. Until
-then, the checklists above + the drift test are the contract.
+allowed-values. nf-schema is **still not adopted**. Unknown-parameter detection no longer
+needs it — `known_flags.txt` + the three guards already do that — so what adopting
+**nf-schema** (`validateParameters()`) would add is typed validation of CLI params at the
+Nextflow boundary, and it could replace `known_flags.txt` as the allowlist. Until then, the
+checklists above + the drift test are the contract.

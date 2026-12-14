@@ -1,11 +1,13 @@
 # Work directory and file management: design notes
 
-Internal record. Not user-facing: the RTD docs and CHANGELOG were deliberately left out of
-this change.
+Developer record. The RTD docs were deliberately left out of this change; the CHANGELOG
+has a short entry (stage mode, `general.keep_intermediates`). The details live here.
 
 Code:
 - `nextflow.config`: the stage-in probe at the top and `process.stageInMode`.
-- `src/nhp_mri_prep/utils/nextflow.py`: `create_output_link`, `prune_task_scratch`.
+- `src/nhp_mri_prep/utils/nextflow.py`: `create_output_link`, `move_into_task_output`,
+  `prune_task_scratch`.
+- `scripts/smoke/check_run.py`: `check_staged_writes` (integrity section).
 - `modules/*.nf`: the `prune_task_scratch(...)` calls at the end of each heavy process.
 
 Tests: `tests/test_work_dir_storage.py`.
@@ -106,7 +108,11 @@ of overwriting the input.
   ignored. Links are removed, never followed.
 - It is skipped when `general.keep_intermediates: true`. The key is in `defaults.yaml`,
   the validator (bool) and the config generator.
-- It never fails a task. It is called after outputs and `metadata.json` are written.
+- It never fails a task. It is called after outputs and `metadata.json` are written. Any
+  error is logged as a warning and pruning stops. If the task dir could not be fully read
+  (an unreadable subfolder could hide an output link), nothing is removed. A link hop whose
+  type cannot be read (e.g. an unreadable upstream folder) is kept as a file and does not
+  stop pruning.
 
 Patterns, from the measurement:
 
@@ -130,8 +136,15 @@ None of these names is read by any later step or QC process (grep of `modules/`,
 
 ### 3. Move, not copy, the cross-sectional subject tree out of `work/`
 
-ANAT_SURFACE_RECONSTRUCTION now uses `shutil.move` (a rename in the same task dir), as the
-long and base reconstructions already did.
+ANAT_SURFACE_RECONSTRUCTION now moves the tree (a rename in the same task dir), as the
+long and base reconstructions already did. All four surface processes (cross-sectional,
+base template, base recon, long) call `move_into_task_output(src, dest)`. It replaces an
+existing `dest` instead of nesting into it. It refuses a `src` that is a symlink, is not a
+directory, or does not resolve inside the task dir. The old cross-sectional code moved
+`result.output_file.resolve()`. When surface recon is disabled, that is the staged T1w,
+and under symlink staging it resolves to an upstream task's or the BIDS dataset's file,
+which a move would take away. The workflow does not run the process when recon is
+disabled, so this was latent, but the helper makes it impossible.
 
 ## Options considered and not taken
 
@@ -156,7 +169,8 @@ long and base reconstructions already did.
 - Write to `work/` and emit outputs with `create_output_link`.
 - When a step makes large intermediates, end the script with
   `prune_task_scratch(config, [patterns])`, and add the patterns to the table above.
-- To bring a folder out of `work/`, move it; don't copy it.
+- To bring a folder out of `work/`, use `move_into_task_output`; don't copy it, and never
+  `shutil.move` a resolved path.
 - If a process ever must see real files, give it `stageInMode = 'copy'` in its
   `nextflow.config` block, and record why here.
 

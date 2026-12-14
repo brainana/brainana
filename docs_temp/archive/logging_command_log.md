@@ -1,5 +1,7 @@
 # Logging System Walkthrough
 
+> **Archived 2026-12-14.** Describes a `commands.log` command-log system (with rotation) that is not in the code. Current reference: `architecture/logging.md`.
+
 This document explains the multi-layered logging system in nhp_mri_prep, especially in the Nextflow context.
 
 ## Overview

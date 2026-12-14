@@ -1,6 +1,6 @@
 # Absolute floors for scripts/smoke/check_run.py.
 # Calibrated on the v4.0.0 devtest outputs (sub, ses, seslong; NMT2Sym:res-1),
-# with margin. See docs_temp/smoke_test.md for the values those runs gave.
+# with margin. See docs_temp/guides/smoke_test.md for the values those runs gave.
 
 sanity:
   brain_volume_cm3: [40, 160]       # macaque brain-mask volume, anat space

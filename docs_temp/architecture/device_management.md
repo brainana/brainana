@@ -106,14 +106,75 @@ explicit GPU that cannot be served raises `RuntimeError`, and `auto` never picks
 | Process | Uses the GPU for | Takes a slot when |
 |---|---|---|
 | ANAT_CONFORM, FUNC_COMPUTE_CONFORM | skull-strip network before the rigid conform | GPU scheduling is on |
-| ANAT_SKULLSTRIPPING | segmentation network (and FireANTs in the V1 WM fix) | GPU scheduling is on |
+| ANAT_SKULLSTRIPPING | segmentation network; template-prior registration (`segmentation_prior.register_template_prior` → `ants_register` SyN, on by default via `template_prior.enabled`); FireANTs in the V1 WM fix, which is off by default (`fix_V1_WM: "auto"` runs it only when tessellated surfaces are built, i.e. `template_surface.enabled: false`) | GPU scheduling is on |
 | FUNC_COMPUTE_BRAIN_MASK | skull-strip network | GPU scheduling is on |
-| ANAT_SURFACE_BASE_ATLAS | segmentation network on the longitudinal base | GPU scheduling is on |
+| ANAT_SURFACE_BASE_ATLAS | segmentation network on the longitudinal base, plus its template-prior SyN | GPU scheduling is on |
 | ANAT_REGISTRATION | FireANTs SyN | on, `registration.enable_fireants`, `anat2template_xfm_type: syn` |
 | FUNC_COMPUTE_REGISTRATION | FireANTs SyN | on, `enable_fireants`, `func2anat` or `func2template` is `syn` |
 
 Everything else, including FUNC_WITHIN_SES_COREG (always rigid; FireANTs is SyN only),
 runs on the CPU and never sees a GPU.
+
+ANAT_SURFACE_RECONSTRUCTION is one such CPU task that can still run a SyN:
+`surface_prior_transform` (`steps/anatomical.py`) registers the T1w to NMT2Sym for the
+template surface prior when it cannot reuse the anatomical registration (output space
+not NMT2Sym, or the subject not conformed to NMT2Sym world). It takes no slot (`label
+'cpu'`, no `brainana_gpu_slot.sh`), so FireANTs runs there on the CPU, or ANTs with
+`fireants_allow_cpu: false`. Giving it a slot would hold a GPU through hours of
+surface work.
+
+### Registration engine: FireANTs vs ANTs
+
+FireANTs runs only for `xfm_type: syn` (FireANTs affine, then greedy deformable).
+Rigid, affine and translation always use ANTs. The dispatcher is `ants_register()` in
+`src/nhp_mri_prep/operations/registration.py`. `fireants_registration()`
+(`operations/fireants_registration.py`) raises for any other `xfm_type`, and
+`ants_cpu_register()` holds the ANTs CLI path.
+
+```
+enable_fireants and xfm_type == syn?          no ─► ANTs
+device = resolve_device(general.gpu_device)    raises (explicit GPU not available;
+                                               standalone only, a task follows
+                                               BRAINANA_DEVICE) ─► ANTs
+_use_fireants(device, allow_cpu):
+  FireANTs importable?                         no ─► ANTs
+  cuda: fused Adam probe + synchronize         fails ─► ANTs
+  cpu:  fireants_allow_cpu?                    no ─► ANTs
+        baseline Adam probe                    fails ─► ANTs
+FireANTs on device
+  CUDA out of memory ─► FireANTs once more on the CPU (run_with_cpu_fallback;
+                        only when fireants_allow_cpu)
+  any other error    ─► ANTs
+ANTs = antsRegistration CLI if on PATH, else antspyx, else RuntimeError
+```
+
+- `registration.fireants_allow_cpu` defaults to true. It is not in `defaults.yaml`:
+  callers read it with a default (`reg_config.get("fireants_allow_cpu", True)`) and
+  `config_validation.py` only checks that it is a bool. FireANTs 1.5.0 picks its
+  optimizer per device (fused CUDA Adam on a GPU, a PyTorch baseline on the CPU), so
+  the CPU path is the same algorithm.
+- Outputs: `{prefix}_warp.nii.gz` and `{prefix}_inverse_warp.nii.gz` (ANTs-format warp
+  fields from `save_as_ants_transforms`). No composite transforms. The inverse is its
+  own registration with fixed and moving swapped: a separate `AffineRegistration`
+  whose matrix is passed to the inverse `GreedyRegistration` as `init_affine`.
+- The result records `engine` (`fireants`, `ants` or `antspyx`) for the transform
+  sidecars.
+- FireANTs 1.5.0 is a main dependency in `pyproject.toml`; there is no separate
+  environment. The Docker image always builds its CUDA fused ops. Without them (e.g. a
+  local venv) FireANTs falls back to its baseline Adam on the GPU too, so the CUDA probe
+  mainly catches fused ops built for another GPU or driver.
+
+Layers that keep CUDA away from tasks that should not use it, outermost first:
+
+1. `beforeScript` default-deny: `CUDA_VISIBLE_DEVICES=""`, `BRAINANA_DEVICE=cpu` for
+   every task.
+2. GPU slot: `bin/brainana_gpu_slot.sh` re-exposes one GPU (`BRAINANA_DEVICE=cuda`) for a
+   GPU step that takes a slot.
+3. `entrypoint.sh` (Docker): `GPU_COUNT=0` (no `--gpus`) exports `CUDA_VISIBLE_DEVICES=""`
+   unless the user set it.
+4. `_cuda_is_usable()` in `src/fastsurfer_nn/utils/gpu_utils.py` (re-exported by
+   `nhp_mri_prep/utils/gpu_device.py`) runs a real tensor op, so a broken CUDA stack
+   resolves to the CPU instead of failing later.
 
 ## 3. Recipes
 
@@ -197,7 +258,7 @@ result = run_with_cpu_fallback(lambda dev: run_model(..., device=dev), device,
 | Let `auto` resolve to MPS, or schedule MPS | Unsupported, unscheduled, and known to misbehave (zeros on direct load) |
 | Assume `nvidia-smi` indices equal CUDA indices | They agree only with `CUDA_DEVICE_ORDER=PCI_BUS_ID`, which the pipeline and image set |
 | Read `nvidia-smi` for GPU choice inside a task | It lists every physical GPU, not the task's one visible GPU |
-| Rely on Python `logger.info` reaching the task log | In most tasks it does not reach `.command.err`; put facts you need later in `metadata.json` |
+| Rely on Python `logger.info` reaching the task log | In most tasks it does not reach `.command.err` (see [logging.md](logging.md)); put facts you need later in `metadata.json` |
 
 ## 5. Testing and verification
 
@@ -211,16 +272,21 @@ result = run_with_cpu_fallback(lambda dev: run_model(..., device=dev), device,
   `bash -ue`: waiting, release, CPU mode.
 - `tests/test_placeholder_files.py`.
 
-**Pipeline check** (local, `--no_docker`; see `run_brainana.sh`):
+**Pipeline check:** use the smoke test, `scripts/smoke/run_smoke.sh` (see
+[../guides/smoke_test.md](../guides/smoke_test.md)). It runs `dataset_devtest`, now the
+5-subject smoke set built by `scripts/smoke/build_devtest.py` (the old devtest data is
+in `dataset_devtest_bak`), and judges each run with `check_run.py`.
 
-- Dataset: `dataset_supereasy` (1 subject, T1w + 1 bold) with
-  `template.output_space: "NMT2Sym:res-1"` and `anat.surface_reconstruction.enabled: false`.
-- Run it in GPU mode, in CPU mode (`general.gpu_device: -1` with GPUs visible), and once
-  more with `-resume`. Expect every task cached on the resume.
-- For anything about concurrency across GPUs, use `dataset_devtest` (4 subjects).
-  `dataset_supereasy` never runs two GPU steps at once.
-- `run_brainana.sh` exits 0 even when Nextflow fails. Read
-  `<output>/nextflow_reports/run_status.json`.
+- Run it in GPU mode and in CPU mode (`ENABLE_GPU=0`, which sets
+  `general.gpu_device=-1` with GPUs visible). For resume stability, rerun a level with
+  `--resume` and expect every task cached.
+- For a quick single-subject check, `dataset_supereasy` (1 subject, T1w + 1 bold) with
+  `template.output_space: "NMT2Sym:res-1"` and `anat.surface_reconstruction.enabled: false`
+  still works, but it never runs two GPU steps at once.
+- Judge a run by `<output>/nextflow_reports/run_status.json` (or `check_run.py`), not
+  by the launcher's exit code. An older note said `run_brainana.sh` exits 0 even when
+  Nextflow fails; it now `exec`s Nextflow, so the exit code should be Nextflow's
+  (not re-verified).
 - To see which tasks really touched a GPU, sample
   `nvidia-smi --query-compute-apps=pid,gpu_bus_id,used_memory` every few seconds and
   keep the processes whose `/proc/<pid>/cwd` is inside the run's work dir. In CPU mode that
@@ -240,9 +306,13 @@ result = run_with_cpu_fallback(lambda dev: run_model(..., device=dev), device,
 
 ## 6. Reference measurements
 
+Measured 2026-09-28, before the template prior, the v4 segmentation models and res-05 as
+the default output space. Rerun before relying on them.
+
 Dev server (2× RTX A6000, 48 GB each), res-1, surface reconstruction off.
 
-Peak GPU memory per task (`dataset_devtest`), against the `perJobVramMiB = 4096` budget:
+Peak GPU memory per task (`dataset_devtest`, the 4-subject set of that date, now
+`dataset_devtest_bak`), against the `perJobVramMiB = 4096` budget:
 
 | Process | Peak MiB |
 |---|---|

@@ -1,14 +1,17 @@
 # Anatomical CNN segmentation: two-pass design (developer notes)
 
 How the anatomical brain segmentation decides whether to run the network twice,
-and why each piece is the way it is. For maintainers; the user-facing summary is
-two paragraphs in `docs/processing.rst` (section 2.3).
+and why each piece is the way it is; also which model and template a T1w or T2w image
+gets. For maintainers; the user-facing summary is in `docs/processing.rst`
+("Skull stripping and segmentation › Second pass when brain is missed"). How the models
+are trained: `segmentation_training.md`.
 
 Code: `src/nhp_mri_prep/operations/preprocessing.py` (`apply_segmentation`,
-`_anat_segmentation_checks`, `_pre_inference_n4`),
-`src/nhp_mri_prep/operations/segmentation_prior.py`,
-`src/fastsurfer_nn/inference/segmentation.py` (`run_segmentation`, `apply_roi_wm_fix`).
-Tests: `tests/test_seg_robustness.py`.
+`_anat_segmentation_checks`, `_pre_inference_n4`, `_label_volume_check`, `resolve_fix_v1_wm`),
+`src/nhp_mri_prep/operations/segmentation_prior.py`, `src/nhp_mri_prep/operations/nmt2sym_frame.py`,
+`src/fastsurfer_nn/inference/segmentation.py` (`run_segmentation`, `apply_roi_wm_fix`,
+`resolve_seg_model`), `src/nhp_mri_prep/steps/bids_discovery.py` (`_assign_anat_roles`).
+Tests: `tests/test_seg_robustness.py`, `tests/test_nmt2sym_frame.py`, `tests/test_t2w_primary.py`.
 
 ---
 
@@ -38,8 +41,10 @@ Two facts shape the design:
 
 ```
  ANAT_CONFORM (earlier step)
-   raw T1w ─► rigidly aligned to NMT2Sym, resampled onto the template grid (+6 mm pad)
+   raw T1w ─► rigidly aligned to the output template, resampled onto its grid
+              (padded 10% per side: 5–7.5 mm for NMT2Sym)
    = "conformed T1w" ── the only image this step reads
+   (a T2w-only subject: the same with its T2w, §3.8)
         │
         ▼
  ANAT_SKULLSTRIPPING ─ apply_segmentation()
@@ -59,21 +64,27 @@ Two facts shape the design:
  └──────────────────────────────────────────────────────────────────────────┘
         │
         ▼
- ★ record: intensity cap applied? mask volume / template brain (80% rule)
+ ★ record: intensity cap applied? mask volume / NMT2Sym brain (80% rule)
+ ★ label volume: lowest cortical label share / template-atlas share
         │
-   template_prior off (or no atlas)  AND  not forced  AND  not undersized?
+   template_prior off (or no atlas) AND not forced
+     AND not (auto AND (undersized OR a label < 0.65))?
         │ yes ─────────────────────────────────────────────────────┐
         │ no                                                       │
         ▼                                                          │
- ★ N4 region = [template brain placed by conform alone, + 15 mm]   │
+ ★ place the image in NMT2Sym world (header only, §3.7)            │
+     (fails ─► checks and V1 fix skipped, pass 1 kept)             │
+        │                                                          │
+ ★ N4 region = [NMT2Sym brain placed in world coords, + 15 mm]     │
                ∩ [head mask: > 10% of brain brightness, filled]    │
  ★ N4 inside that region (shrink 4, 60 mm spline) ─► "N4 image"    │
      used only as CNN and registration input                       │
         │                                                          │
         ▼                                                          │
  ★ Template prior (measures only, never edits):                    │
-     register NMT2Sym head T1w onto the N4 image                   │
-     (affine + SyN); warp the NMT2Sym brain mask and ARM2 atlas    │
+     register the NMT2Sym head of the image's contrast (T1w/T2w)   │
+     onto the N4 image (affine + SyN); warp the NMT2Sym brain      │
+     mask and ARM2 atlas                                           │
      missed = brain-bright (p2–p99.5), atlas-labelled voxels       │
               > 1 mm inside the template brain, outside the CNN    │
               mask, ≥ 1 mm thick, connected to it                  │
@@ -86,17 +97,19 @@ Two facts shape the design:
      OR missed > 0.5 cm³                                           │
      OR (mask < 80% of template AND missed > 0.25 cm³)             │
      OR (no prior AND mask < 80% of template)                      │
+     OR a cortical label < 0.65 of its template share              │
         │ no ──────────────────────────────────────────────────────┤
         │ yes                                                      │
         ▼                                                          │
    PASS 2 ─ steps 1–7 on the N4 image (pass-1 files → pass1/)      │
         │                                                          │
- ★ keep pass 2 only if Dice(pass 2) ≥ Dice(pass 1) − 0.005          │
-     otherwise: pass 2 → pass2_rejected/, pass 1 restored           │
-     (also when pass 2 raises; the forced mode uses the same rule)  │
+ ★ keep pass 2 only if Dice(pass 2) ≥ Dice(pass 1) − 0.005         │
+     otherwise: pass 2 → pass2_rejected/, pass 1 restored          │
+     (also when pass 2 raises; the forced mode uses the same rule) │
         │◄─────────────────────────────────────────────────────────┘
         ▼
- ★ V1 white-matter fix, once, on the kept pass
+ ★ V1 white-matter fix, once, on the kept pass, only if fix_V1_WM
+     resolves on ("auto", the default: tessellated surfaces only; T1w only)
      (crop V1, register the template's V1, add its thin white matter;
       uses the image that pass segmented)
         │
@@ -115,6 +128,9 @@ it only decides whether a second pass runs and whether it is kept. Nothing after
 step sees the N4 image.
 
 ## 3. The stages
+
+Measurements in §3 and §6 were made with the 3.x T1w models (before v4) unless labelled
+v4 or T2w.
 
 ### 3.1 Intensity cap (both passes)
 
@@ -163,11 +179,14 @@ was tried and dropped: after head-wide N4 it shrank masks slightly on every subj
 
 ### 3.3 Template prior (`segmentation_prior.py`)
 
-The bundled NMT2Sym head T1w is registered onto the N4 image (`ants_register`, SyN;
+The bundled NMT2Sym head of the image's contrast (`PRIOR_TEMPLATE_HEAD =
+tpl-NMT2Sym_res-05_{contrast}`: T1w, or the T2w template for a T2w-primary image) is
+registered onto the N4 image (`register_template_prior(..., contrast=)`, `ants_register`, SyN;
 FireANTs on GPU, ~30 s), and the NMT2Sym brain mask (linear) and the ARM2 atlas (nearest
-neighbour) are warped into the subject grid. Always NMT2Sym + ARM2, whatever
-`template.output_space`: that is what the CNN was trained on, and the CNN's labels are
-ARM2 IDs exactly.
+neighbour) are warped into the subject grid. SyN uses a same-contrast similarity, hence the
+contrast-matched head; T1w and T2w heads share one grid, so the mask and atlas are the same
+files. Always NMT2Sym + ARM2, whatever `template.output_space`: that is what the CNNs were
+trained on, and the CNN's labels are ARM2 IDs exactly.
 
 `missed_brain()` counts voxels that are all of:
 
@@ -180,11 +199,13 @@ ARM2 IDs exactly.
 | survives a 1 mm opening | removes the thin ventral slivers a registration error leaves |
 | connected to the CNN mask | |
 
-It also reports Dice(CNN mask, template brain) and `Reliable` (Dice ≥ 0.92). Correct
-segmentations register at 0.94–0.98.
+It also reports Dice(CNN mask, template brain) and `Reliable` (Dice ≥ 0.92).
 
-Measured pass-1 `MissedCm3` on the 28 test subjects: clear failures 0.87–40; 032117
-(a mild failure, +5.5 cm³ from pass 2) 0.46; every correct segmentation ≤ 0.37.
+Calibration, measured with the 3.x T1w models (before v4) on the 28 test subjects (§6):
+correct segmentations register at Dice 0.94–0.98; pass-1 `MissedCm3` is 0.87–40 on clear
+failures, 0.46 on 032117 (a mild failure, +5.5 cm³ from pass 2), ≤ 0.37 on every correct
+segmentation. These thresholds (0.92, 0.5 and 0.25 cm³, 80%) were not re-measured with the
+T1w v4 or T2w models; only the label volume rule (§3.4) was calibrated on v4.
 
 ### 3.4 Second-pass decision
 
@@ -194,38 +215,61 @@ Measured pass-1 `MissedCm3` on the 28 test subjects: clear failures 0.87–40; 0
 | missed > `min_missed_cm3` (0.5) | failures whatever their volume | monkeyB (98% of template volume) 1.15; uwo 11–31; rockefeller 26–40 |
 | mask < 80% of template AND missed > 0.25 cm³ | mild failures, two weak signals agreeing | 032117: 0.46 missed, 75% volume |
 | no prior AND mask < 80% of template | fallback when `template_prior: false` or its registration failed | the pre-prior rule |
-| a cortical label < `min_label_ratio` (0.65) of its template share | local misses: part of one lobe left out | rockefeller 032116 with the T1w v4 models (§6.1) |
+| a cortical label < `min_label_ratio` (0.65) of its template share | local misses: part of one lobe left out | rockefeller 032116 with the T1w v4 models (below) |
 
 A small mask the template agrees with does not trigger: 032206, 032215 (small animals,
 missed ~0) stay single-pass. Under the old volume-only rule they got a second pass.
 
-**Label volume rule** (added 2026-11-29 with the T1w v4 models). Per cortical label of the
-segmentation atlas (roiinfo `region == cortex`; 34 for ARM2): ratio = (label voxels / all
-labelled voxels) ÷ (the same in `atlas-<A>_space-NMT2Sym_res-05`). Computed on pass 1, no
-registration needed, so it also works with `template_prior: false`. A missed lobe that is
-dark under a surface coil costs the whole mask too little for `MissedCm3` to see:
-rockefeller 032116 with v4 dropped 3.5 cm³ of right lateral PFC (ratio 0.60) while the
-template measured 0.13 cm³ missed. Subcortical labels are left out: small ones
-(epithalamus, pons, pre-thalamus) range 0.5–1.5 between correct segmentations, more in
-neonates.
+**Label volume rule.** Per cortical label of the segmentation atlas (roiinfo
+`region == cortex`; 34 for ARM2): ratio = (label voxels / all labelled voxels) ÷ (the same in
+`atlas-<A>_space-NMT2Sym_res-05`). Computed on pass 1 for every image, T1w or T2w; no
+registration needed, so it also works with `template_prior: false`. Triggers only in `auto`
+mode. A missed lobe that is dark under a surface coil costs the whole mask too little for
+`MissedCm3` to see: rockefeller 032116 with the T1w v4 models dropped 3.5 cm³ of right
+lateral PFC (ratio 0.60) while the template measured 0.13 cm³ missed (the 3.x model had
+needed, and got, pass 2 there). Subcortical labels are left out: small ones (epithalamus,
+pons, pre-thalamus) range 0.5–1.5 between correct segmentations, more in neonates.
+
+Calibration of the 0.65 threshold (lowest cortical ratio per session, T1w v4 models; data
+in `segmentation_training.md` §6):
+
+| set | n | min | 5th pct | median |
+|---|---|---|---|---|
+| held-out test | 37 | 0.696 (sbri 032293, lh STG/STSd) | 0.801 | 0.859 |
+| val | 42 | 0.756 | 0.766 | 0.865 |
+| dataset_T1w | 30 | 0.484 (iscmj, input already skull-stripped), 0.604 (rockefeller), then 0.754 | — | 0.842 |
+
+The labels themselves never go below ~0.73, so the low values are misses, not anatomy. At
+0.65 no test/val session triggers; rockefeller does. With the rule (only this module patched
+into 3.3.0): rockefeller ratio 0.60 → 0.80, template Dice 0.963 → 0.968 (3.x model 0.965),
+mask the 3.x model has and v4 lacks 3.52 → 0.64 cm³; the 11 labelled subjects unchanged (≤ 0.0003). With the T2w
+models it fires on 0 test and 1 val session (UNC sub-033, 1 month, 0.53), so the same
+threshold is used for T2w.
 
 ### 3.5 Keeping pass 2
 
 Pass 2 is kept unless its Dice with the template drops below pass 1's by more than
 0.005. A rejected pass 2 is moved to `fastsurfercnn_output/pass2_rejected/` and pass 1
-restored; the sidecar says `Pass2Kept: false`. On the 28 test subjects every pass 2 so
-far agreed at least as well as pass 1; the rule is a safety net, e.g. for a false trigger
-on a registration that went wrong.
+restored; the sidecar says `Pass2Kept: false`. On the 28 test subjects (3.x T1w models)
+every pass 2 agreed at least as well as pass 1; the rule is a safety net, e.g. for a false
+trigger on a registration that went wrong.
 
 ### 3.6 V1 fix, once
 
 The ROI white-matter fix (a cropped template registration that adds the thin V1 white
-matter the CNN misses) used to run inside every CNN pass, so with two passes the first
-one's registration was thrown away. For anatomy `apply_segmentation` now runs the passes
-with `fix_roi_wm=False` and calls `apply_roi_wm_fix` once on the kept pass, with that
-pass's input image. Functional segmentation is unchanged. The fix's registration is between
-V1 crops, so it needs the subject in NMT2Sym world too: `fix_roi_wm(world_to_nmt2sym=...)`
-writes the subject crop with the placed header (3.7).
+matter the CNN misses) runs only when `fix_V1_WM` resolves on (`resolve_fix_v1_wm`). The
+default `"auto"` turns it on only when tessellated surfaces will be built (surface
+reconstruction on, `template_surface` off), so with default settings it does not run; why:
+`surf_recon_design.md` 3.5. It is T1w-only (a T2w image skips it, with a warning if it was
+set to `true`).
+
+When it runs, it runs once: `apply_segmentation` runs the passes with `fix_roi_wm=False`
+and calls `apply_roi_wm_fix` on the kept pass, with that pass's input image. (It used to run
+inside every CNN pass, so with two passes the first one's registration was thrown away.)
+Functional segmentation is unchanged. The fix's registration is between V1 crops, so it
+needs the subject in NMT2Sym world too: `fix_roi_wm(world_to_nmt2sym=...)` writes the subject
+crop with the placed header (3.7). Its output is unstable to tiny moves of the image
+(measured below).
 
 ### 3.7 Placing the image in NMT2Sym world (`nmt2sym_frame.py`)
 
@@ -239,7 +283,8 @@ template, so these steps only start close when that template shares NMT2Sym's wo
 |---|---|---|
 | NMT2Sym (any res), NMT2Asym | 0 (NMT2Asym brain-mask Dice 0.991 untransformed) | identity: nothing changes |
 | MEBRAINS / D99 / Yerkes19 | 24.8 / 23.3 / 24.6 mm; D99 pitched ~10° | bundled rigid, `template_zoo/template/xfm/from-X_to-NMT2Sym_mode-image_desc-rigid_xfm.txt` |
-| custom template, conform off | arbitrary (devtest scanner frame: 20 mm) | runtime rigid of the brain (pass-1 mask × image) to `tpl-NMT2Sym_res-05_T1w_brain`, `anat.conform.rigid_method` (FLIRT 5 s; SimpleITK 10 s, input padded 20 voxels) |
+| 112RMSL | 1.7 mm (brain-mask Dice 0.876 untransformed, 0.89 rigid) | bundled rigid, `from-112RMSL_to-NMT2Sym_mode-image_desc-rigid_xfm.txt` (see `template_zoo.md`) |
+| custom template, conform off | arbitrary (old devtest scanner frame: 20 mm) | runtime rigid of the brain (pass-1 mask × image) to `tpl-NMT2Sym_res-05_T1w_brain`, `anat.conform.rigid_method` (FLIRT 5 s; SimpleITK 10 s, input padded 20 voxels) |
 
 The placement is header-only (`reframe`: affine' = W · affine, same voxels), so the CNN
 keeps the image's own header and every array warped onto the copy is on the original grid.
@@ -248,7 +293,8 @@ rigid fails, the checks and the V1 fix are skipped, pass 1 is kept, and
 `Nmt2SymFrame: {Source: failed}` is recorded. A non-identity frame is
 recorded as `Nmt2SymFrame` {`Source`, `Detail`, `TranslationMm`}.
 
-**Measured** (devtest sub-032309, 2026-09-30; FireANTs on GPU):
+**Measured** (sub-032309 of the old devtest set, now `dataset_devtest_bak`; 3.1.0
+development, FireANTs on GPU):
 
 | Frame | Prior Dice / MissedCm3 | Region coverage | Template surface in mask | V1 fix relabelled |
 |---|---|---|---|---|
@@ -277,11 +323,39 @@ the coarse step is exactly what it is unreliable at. A full ANTs CLI SyN converg
 but took 25 min on 2 threads. ANTs translation→rigid→affine before FireANTs works (Dice 0.963)
 but needs affine+warp composition at every site.
 
+### 3.8 Contrast: model, template and the T2w-only path
+
+Each image is segmented with the model of its contrast (`resolve_seg_model`, §5): T1w images
+with `SEG_MODELS["T1w"]`, T2w images with `SEG_MODELS["T2w"]` (`T2w_seg-ARM2_*`; training in
+`segmentation_training.md` §7). The template prior uses the NMT2Sym head of the same
+contrast (3.3).
+
+**Primary modality.** `anat.primary_modality: auto` (`bids_discovery._assign_anat_roles`):
+per subject, a T2w is primary when the subject has no T1w after the subject/session filters.
+It is decided per subject, so a T2w-only session of a subject with a T1w elsewhere stays
+secondary. A primary T2w runs the T1w chain with `contrast="T2w"`: the T2w skull-strip
+model in conform (`T2w_brainmask.pth`), the T2w CNN, the prior on `tpl-NMT2Sym_res-05_T2w`,
+registration to `resolve_template(spec, contrast="T2w")`, outputs in `space-T2w`. No V1 fix
+and no surfaces (surfaces need a T1w). Discovery refuses a custom template or a zoo template
+without a T2w; only NMT2Sym and MEBRAINS ship one (`template_zoo.md`). `primary_modality: t1w`
+keeps every T2w secondary, so a T2w-only subject stops after anatomical selection.
+
+The two-pass logic and its thresholds are the same for T2w. The label volume rule was checked
+on the T2w models (3.4); the prior's `MissedCm3` and Dice thresholds were not.
+
+**End-to-end** (`dataset_T2wonly`: ucdavis032125, unc031, devT2w; anat only, 4.0.0
+development): NMT2Sym:res-05, MEBRAINS:res-05 and res-04 all succeed, 1 pass,
+template-prior Dice 0.963–0.979, masks equal across templates. ARM2 atlas in scanner space
+vs the old-template NMT2Sym run: 0.87–0.89 per label (0.97 brain) for the
+new NMT2Sym T2w; 0.67–0.81 (0.91–0.95) for MEBRAINS — a different registration, and
+MEBRAINS's ARM2 is itself warped from NMT2Sym.
+
 ## 4. Provenance (mask and segmentation sidecars)
 
 | Field | Meaning |
 |---|---|
-| `MaskVolumeCm3`, `TemplateBrainVolumeCm3`, `MaskToTemplateBrainRatio`, `MaskUndersized` | final mask vs the output template's brain (80% rule) |
+| `MaskVolumeCm3`, `TemplateBrainVolumeCm3`, `MaskToTemplateBrainRatio`, `MaskUndersized` | final mask vs the NMT2Sym res-05 brain (92.5 cm³, `_template_brain_volume_mm3`), whatever the output space (80% rule) |
+| `Nmt2SymFrame` | {`Source`, `Detail`, `TranslationMm`} when the frame is not identity; {`Source: failed`, `Error`} (3.7) |
 | `IntensityCapApplied`, `IntensityCapRatio` | whether the 0–255 cap bound, for the image that produced the final segmentation |
 | `SegmentationPasses` | 1 or 2 |
 | `Pass1` | pass-1 volume and cap fields, when pass 2 was kept |
@@ -291,9 +365,18 @@ but needs affine+warp composition at every site.
 | `SegmentationModel` | checkpoint stem of the model used, e.g. `T1w_seg-ARM2`, `T2w_seg-ARM2` |
 | `LabelVolumeCheck` | {`MinLabelRatio`, `Label`, `LabelsBelow`, `MinRatio`} for the final segmentation; pass 1's under `Pass1` when pass 2 was kept |
 
-Work files: `pre_inference_n4/{search_region,pre_inference_n4}.nii.gz`,
-`template_prior/template_{brain,atlas}_in_subject.nii.gz`,
-`fastsurfercnn_output/{pass1,pass2_rejected}/`.
+Work files (under the task's `work/`):
+
+- `pre_inference_n4/{search_region,pre_inference_n4}.nii.gz` (+ `image_in_nmt2sym_world.nii.gz`
+  for a non-identity frame);
+- `template_prior/template_{brain,atlas}_in_subject.nii.gz`, the registration's files, and
+  `n4_in_nmt2sym_world.nii.gz` (the placed copy the prior registers to);
+- `nmt2sym_frame/` (runtime rigid only: `pass1_brain.nii.gz` and the rigid's files);
+- `fastsurfercnn_output/{pass1,pass2_rejected}/`.
+
+`template_prior/` and `pre_inference_n4/` are deleted at the end of ANAT_SKULLSTRIPPING
+(`prune_task_scratch` in `modules/anatomical.nf`) unless `general.keep_intermediates: true`;
+the others stay. See `architecture/work_dir_file_management.md`.
 
 ## 5. Configuration
 
@@ -302,6 +385,7 @@ anat:
   skullstripping_segmentation:
     fastSurferCNN:
       model: "auto"          # auto | T1w | T2w (per contrast, see below)
+      fix_V1_WM: "auto"      # true | false | auto (= tessellated surfaces only, 3.6)
       pre_inference_n4:
         enabled: "auto"      # auto | true | false
         shrink_factor: 4
@@ -319,7 +403,10 @@ an explicit model applies only to images of its contrast (`T1w` -> T1w images;
 `T2w` -> T2w images). For an image of the other contrast the image's own
 model is used and an info line is logged, so e.g. `T2w` on a dataset with T1w and
 T2w changes only the T2w segmentations (secondary T2w included) and never runs a T2w
-model on a T1w. (Until 2026-11-30 an explicit model applied to every image of either contrast.)
+model on a T1w.
+
+`pre_inference_n4.enabled` stays `auto`: forcing pass 2 on every image made the T1w v4
+models slightly worse (`segmentation_training.md` §6).
 
 An ex vivo T2w model (`T2wExvivo`) is planned but not trained; it is not a valid `model`
 value until its checkpoints ship. Add it then to `SEG_MODELS`, `_SEG_MODEL_CONTRAST`
@@ -336,15 +423,20 @@ Cost on a healthy subject with defaults: one N4 (shrink 4) and one template regi
 
 ## 6. Validation
 
+All numbers in this section were measured with the 3.x T1w models (before v4), the models
+the design was built on. The v4 and T2w checks are in 3.4 and 3.8.
+
 Test sets (conformed T1w reused so only the segmentation step varies; config
 `preproc/config_res-1_surf-off_anatonly.yaml`):
 
-- `dataset_seg_hard` (17): monkeyB, PRIME-DE rockefeller ×4, sbri 032300, ecnuChen ×3,
-  oxford ×5, uwo ×3. Its README lists each subject's failure type.
-- Regression (11): `dataset_devtest` ×4, `dataset_example`, and PRIME-DE 032306, 032215,
-  1224, 032212, bordeaux m03, mcgill 032206.
+- `dataset_seg_hard` (17, since renamed `dataset_surf` and changed): monkeyB, PRIME-DE
+  rockefeller ×4, sbri 032300, ecnuChen ×3, oxford ×5, uwo ×3. Its README lists each
+  subject's failure type.
+- Regression (11): the old devtest set ×4 (now `dataset_devtest_bak`; the current
+  `dataset_devtest` is the smoke set, `guides/smoke_test.md`), `dataset_example`, and PRIME-DE
+  032306, 032215, 1224, 032212, bordeaux m03, mcgill 032206.
 
-Mask volume (cm³), v3.0.0 → final design, subjects that differ:
+Mask volume (cm³), v3.0.0 → final design (3.x T1w models), subjects that differ:
 
 | subject | v3.0.0 | final | |
 |---|---|---|---|
@@ -367,48 +459,17 @@ streamlined / final); scripts to regenerate them in `preproc/seg_repair_qc/scrip
 (`seg_run.py` runs one code tree's segmentation on a case list; `make_html3.py` builds
 the page).
 
-### 6.1 T1w v4 models and the label volume rule (2026-11-29)
-
-The T1w ARM2 models were retrained (v4: refreshed template-atlas labels, QC'd; 131 train /
-38 val animals, site-balanced, UNC neonates included; 29 held-out test animals; recipe in
-`fastsurfer_nn/config/T1w_ARM2_*_lia.yaml`). Old files: `FastSurferCNN_training/
-pretrained_model_bak-feb2026/`.
-
-- Held-out test (37 sessions, labels on the image grid): mean Dice 0.803 → 0.835, better on
-  37/37; cortex +0.016, subcortex +0.051, WM +0.033, CSF +0.000, mask +0.007.
-- Pipeline seg step (3.3.0 image, conform once, both model sets on the same
-  `desc-conform_T1w`; 30 subjects, one per dataset, `prep_test/brainana_test/dataset_T1w`):
-  vs labels in scanner space (11 subjects) 0.786 → 0.818, 11/11; masks barely move (median
-  mask Dice between models 0.990). Shipped step-only reproduces the full pipeline (Dice
-  0.999), the noise floor.
-- **Forcing pass 2 hurts v4**: 0.818 → 0.814, worse on 8/11 (v4 never saw this N4 in
-  training). So `enabled` stays `auto`.
-- The rockefeller 032116 regression (shipped needed pass 2, v4 pass 1 dropped right lateral
-  PFC) led to the label volume rule. Lowest cortical ratio per session with v4:
-
-| set | n | min | 5th pct | median |
-|---|---|---|---|---|
-| held-out test | 37 | 0.696 (sbri 032293, lh STG/STSd) | 0.801 | 0.859 |
-| val | 42 | 0.756 | 0.766 | 0.865 |
-| dataset_T1w | 30 | 0.484 (iscmj, input already skull-stripped), 0.604 (rockefeller), then 0.754 | — | 0.842 |
-
-  The labels themselves never go below ~0.73, so the low values are misses, not anatomy.
-  At 0.65: no test/val session triggers; rockefeller does. With the rule (only this module
-  patched into 3.3.0): rockefeller ratio 0.60 → 0.80, template Dice 0.963 → 0.968 (shipped
-  0.965), shipped-only mask 3.52 → 0.64 cm³; the 11 labelled subjects unchanged (≤ 0.0003).
-
-Tools: `scripts/scratch/seg_model_compare/` (`extract_conform.py`, `run_seg_step.py` +
-`run_seg_arm.sh` — the image's seg step with checkpoints or modules bind-mounted, run as
-root: CUDA is unavailable to `--user` in the image; `score_labels.py`, `compare_arms.py`,
-`label_ratio_calibration.py`). Data, report and figures:
-`prep_test/brainana_test/preproc/seg_model_compare/`.
+The T1w v4 models (4.0.0) were compared with the 3.x ones on held-out data and on the
+pipeline's segmentation step: `segmentation_training.md` §6. The label volume rule came out
+of that comparison (3.4).
 
 ## 7. Known limits
 
 - **Registration jitter.** FireANTs on GPU is not bit-reproducible; `MissedCm3` moves by
   ~0.3 cm³ between identical runs (032300: 0.33, then 0.67). A subject near a threshold
   can flip between one and two passes across reruns. The keep rule bounds the effect
-  (032300: 64.1 vs 65.2 cm³).
+  (032300: 64.1 vs 65.2 cm³). The same run-to-run registration nondeterminism shows up across
+  whole runs: `architecture/work_dir_file_management.md` (Verification, published outputs).
 - **UNI (MP2RAGE) registration.** The template registers poorly on uwo (Dice 0.74–0.87):
   the whole-head registration is pulled toward the bright background. It still triggers
   pass 2 correctly (the pass-2 masks are much cleaner), but `MissedCm3` there is not a

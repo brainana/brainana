@@ -30,7 +30,7 @@ if str(_src) not in sys.path:
 from fastsurfer_nn.utils.checkpoint import read_checkpoint_file  # noqa: E402
 from fastsurfer_nn.utils.constants import PRETRAINED_MODEL_DIR  # noqa: E402
 
-# Fine-tuning recipe (2026-11). Rationale in docs_temp/t2w_segmentation_training.md.
+# Fine-tuning recipe (2026-11). Rationale in docs_temp/methods/segmentation_training.md.
 RECIPE = {
     "TRAIN": {
         "BATCH_SIZE": 16,

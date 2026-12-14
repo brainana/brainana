@@ -1,5 +1,7 @@
 # FireANTs registration — plan (same format as ANTs)
 
+> **Archived 2026-12-14.** Pre-implementation plan (2026-02). Built differently: FireANTs lives in the main env (no `.venv-fireants`), runs for `syn` only, and writes warp fields, not composites. Current reference: `architecture/device_management.md` (Registration engine section).
+
 **Goal:** Complete `fireants_registration()` in `brainana/tests/test_fireants_py` so it matches the interface and output format of `ants_register()` in `brainana/src/nhp_mri_prep/operations/registration.py`, with xfm_type-driven stages. Transform files are used directly (no composite assembly needed).
 
 **References:**

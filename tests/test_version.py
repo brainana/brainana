@@ -4,7 +4,7 @@ Ensures ``get_version()`` reflects ``pyproject.toml``, that installed dist-info
 metadata stays aligned after editable installs, and that the Brainana Lite
 notebook does not ship pinned to a stale release tag.
 
-See ``docs_temp/update_instruction/version_guideline.md`` for the full list of
+See ``docs_temp/guides/version.md`` for the full list of
 files a release touches; ``scripts/bump_version.py`` applies them all at once.
 """
 
@@ -74,7 +74,7 @@ def test_notebook_ref_matches_pyproject():
     installs the wrong code — the one version site where drift is breaking
     rather than cosmetic.
 
-    Only the pinned form is checked. ``version_guideline.md`` section 8 states that
+    Only the pinned form is checked. ``docs_temp/guides/version.md`` section 8 states that
     pre-tag the ref should be ``main``, a commit SHA or ``feat/<topic>``, because
     ``v${VERSION}`` does not exist until the tag is pushed; failing on those would
     make the guard fire during the workflow it is meant to protect.

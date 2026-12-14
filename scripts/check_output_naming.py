@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check every published name in an output tree against the naming contract.
 
-The executable form of ``docs_temp/update_instruction/name_guideline.md``. The
+The executable form of ``docs_temp/guides/naming.md``. The
 unit tests pin what the naming API builds; this checks what a real run actually
 wrote, which is the only place a name assembled by string concatenation inside a
 Nextflow process body ever appears.

@@ -1,5 +1,7 @@
 # Skull strips that find no brain
 
+Field report: v3.1.0 · Fixed in: v3.2.0.
+
 Field case (PRIME-DE v3.1.0 batch, 2026-10-08): `site-carmenlyon/sub-12/ses-01`. The run
 reported "pass with warnings, 1 failed task" — `ANAT_SURFACE_RECONSTRUCTION (12_01)`,
 `mri_normalize: could not find enough control points`. The real failure was four steps
@@ -31,7 +33,7 @@ component. For sub-12 (0.5 mm inference grid):
 
 The decision was a coin flip. Zeroing 12 slices of pure-noise background (x < 12) flipped
 it (blob 544,410 vs brain 551,884). Clipping at the 99.5th percentile did not.
-The `brain_for_reg` crop (`conform_registration_crop.md`) would not have helped: it crops
+The `brain_for_reg` crop (`fixes/conform_registration_crop.md`) would not have helped: it crops
 around whatever mask it is given.
 
 ## Fix 1: keep the confident component (`select_confident_component`)
@@ -73,8 +75,11 @@ misses the second pass can recover and stay warnings.
   `anat_after_conform`, so the skipped session keeps its conform figure.
 - Missing-subject safety: no `groupKey` with a size anywhere; func sessions fall back to
   another session's anat or the template (`performFuncAnatomicalSelection`).
-- The longitudinal base calls `apply_segmentation` too; there the error exits 1, and the
-  base processes already ignore failures.
+- The longitudinal base (`ANAT_SURFACE_BASE_ATLAS`) calls `apply_segmentation` too. There
+  the error exits 1, and that process is `terminate` on any non-OOM failure
+  (`nextflow.config`), so an empty base mask ends the whole run. The module comment notes that
+  `ignore` was unsafe under the old gpu_queue token but would be safe with GPU slots, if
+  skipping the subject were preferred.
 - Report banner (`run_status.py`): "optional steps failed" → lists FAILED task names from the
   trace (`failed_task_names`; a FAILED row whose name later COMPLETED/CACHED — an OOM retry —
   is not listed).

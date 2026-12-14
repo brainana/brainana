@@ -7,7 +7,9 @@ How to run it: `CONTRIBUTING.md`, section "Smoke-testing a dev build".
 ## How to run it
 
 One-time setup: put the paths for this machine in `scripts/smoke/local.env` (not
-tracked), or export the same variables:
+tracked), or export the same variables. A variable set in the environment wins over
+`local.env`, e.g. `BRAINANA_SMOKE_OUT=/elsewhere scripts/smoke/run_smoke.sh quick` to keep
+an earlier run.
 
 ```bash
 BRAINANA_SMOKE_SRC=/mnt/DataDrive3/xliu/prep_test/brainana_test/dataset_devtest_bak    # source data
@@ -133,6 +135,12 @@ itself. It works on old runs too: v3.3.0 runs pass.
   alignment beats the NMI after every ±2-voxel integer shift. Integer shifts mean no
   interpolation blur favours either side. This is checked for anat→template, T2w→T1w,
   and func→anat (or func→template for func-only subjects).
+- **No writes through staged inputs** (integrity section, needs the work dir). Under
+  symlink staging a task's inputs are links to upstream task files or to the input
+  dataset. No regular file in a task dir of this run may be newer than that task's
+  `.exitcode`. A FAIL names the owning task and the tasks that link to the file. No file
+  in the input dataset may be newer than the run's first `.command.sh`. Both use file
+  mtimes only, so the trace's timezone (container vs host) does not matter.
 - **Synthesis ground truth.** The synthesized image sits on the run-1 grid. Its
   correlation with the run-1 input must recover at least 75% of the gap between
   "run-2 not registered" (0.889) and "perfectly registered" (0.994). Both reference

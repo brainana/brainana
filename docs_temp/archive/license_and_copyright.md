@@ -1,5 +1,10 @@
 # License and Copyright
 
+> **Archived 2026-12-14.** Decided: Option 1, AGPL-3.0 for the whole project, copyright
+> "the Brainana Developers" (`LICENSE`, `pyproject.toml`, `README.md`, `docs/index.rst`).
+> FastSurfer-derived code keeps its Apache 2.0 headers. The codebase listing promised in the
+> intro below was never written.
+
 This document gives a **license decision summary** (current situation, two options, recommendation) and then lists all parts of the brainana codebase that mention **copyright**, **license**, **reuse**, or **attribution**.
 
 ---

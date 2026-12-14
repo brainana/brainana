@@ -1,5 +1,7 @@
 # Func skull strip under a receive-coil bias field
 
+Field report: v3.2.0 · Fixed in: v3.3.0 (two-pass mask and `--anat_from`).
+
 Field case (v3.2.0): a run whose func brain mask cut off the frontal pole, with nothing
 flagged. The tmean had a strong posterior→anterior coil gradient.
 
@@ -121,6 +123,8 @@ flowchart TB
 - **Fallbacks:** an empty pass-1 mask, or a failed N4 or pass 2, keeps pass 1
   (`SkullstripPasses: 1`, error recorded). The step never fails here.
 - **Untouched:** the published `space-bold_boldref` and the 4D BOLD are unchanged.
+- **Scratch:** `pass1/`, `pass2/` and `pass2_n4/` are pruned at the end of the task unless
+  `general.keep_intermediates` (`architecture/work_dir_file_management.md`).
 - **Cost:** two network passes and one N4 per mask. `FUNC_COMPUTE_BRAIN_MASK` now gets 2 CPUs.
 
 ## Not fixed
@@ -140,14 +144,14 @@ start-up by `collect_reused_anat.py` → `nextflow_reports/reused_anat.json`):
 
 | `FUNC_WF` input | Source |
 |---|---|
-| `anat_after_bias_brain` | `*_space-T1w_desc-preproc_T1w_brain`; `bids_name` = `<prefix>_T1w.nii.gz` |
-| `anat_reg_transforms` | `*_from-T1w_to-<space>` / `*_from-<space>_to-T1w` (not the `.json` sidecars) |
-| `anat_reg_reference` | `resolve_template(output_space)`, as `ANAT_REGISTRATION` links it |
+| `anat_after_bias_brain` | `*_space-T1w_desc-preproc_T1w_brain` (T2w-only subjects: `*_space-T2w_desc-preproc_T2w_brain`); `bids_name` = `<prefix>_T?w.nii.gz` |
+| `anat_reg_transforms` | `*_from-T?w_to-<space>` / `*_from-<space>_to-T?w` (not the `.json` sidecars) |
+| `anat_reg_reference` | `resolve_template(output_space, contrast=…)` for the subject's primary contrast, as `ANAT_REGISTRATION` links it |
 | `surf_actual_subject_id` | `fastsurfer/<id>`, linked into the new output (the tSNR projection reads it there) |
-| `anat_skull_seg`, LUT | `*_space-T1w_desc-brain_atlas*.{nii.gz,tsv}` |
+| `anat_skull_seg`, LUT | `*_space-T?w_desc-brain_atlas*.{nii.gz,tsv}` |
 
 - **Output space:** the earlier run must have used the same output space. It is read from a
-  `*_from-T1w_to-*_xfm.json` sidecar (`TemplateSource.OutputSpace`), falling back to
+  `*_from-T[12]w_to-*_xfm.json` sidecar (`TemplateSource.OutputSpace`), falling back to
   `dataset_description.json`: every run rewrites that file at start, before the check runs,
   so on its own it can name the new run's space instead of the earlier one.
 - **New output dir:** `--anat_from` equal to `--output_dir` is rejected.

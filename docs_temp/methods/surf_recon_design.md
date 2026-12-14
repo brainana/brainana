@@ -3,7 +3,7 @@
 How surface reconstruction builds its starting mesh from the NMT2Sym template instead of
 tessellating the white-matter segmentation, why V1's white surface is held at the template,
 and what was tried on the way. For maintainers; the user-facing summary is in
-`docs/processing.rst` (section 3) and `docs/outputs.rst`.
+`docs/processing.rst` ("Surface reconstruction") and `docs/outputs.rst`.
 
 Code: `src/fastsurfer_surfrecon/processing/template_init.py`,
 `src/fastsurfer_surfrecon/stages/s12b_template_init.py` (`TemplateInit`, `frozen_label`),
@@ -15,7 +15,8 @@ Code: `src/fastsurfer_surfrecon/processing/template_init.py`,
 (`ANAT_SURFACE_RECONSTRUCTION`). Template: `template_zoo/fastsurfer/sub-NMT2Sym/` (its README
 records provenance).
 Tests: `tests/surfrecon/test_template_init.py`, `tests/surfrecon/test_long_init_seed_set.py`,
-`tests/test_template_surface.py`.
+`tests/surfrecon/test_final_sphere.py`, `tests/test_template_surface.py`,
+`tests/test_nmt2sym_frame.py`.
 
 ---
 
@@ -46,8 +47,12 @@ Measurements that shaped the design:
 
 ## 2. Flow
 
-★ = added by this design. With `template_surface.enabled: false` the pipeline runs the v3.0.0
-path (s08–s12 on the left) exactly as before.
+★ = added by this design. With `template_surface.enabled: false`, or when a subject falls back
+(§3.1), the pipeline runs the tessellation path (s08–s12 on the left). It is no longer exactly
+v3.0.0's: since 3.1.0 s11 makes the spherical map with FreeSurfer `mris_sphere -q`
+(`use_fs_qsphere`) and s12 retries a failed `mris_fix_topology -ga` with the default search
+(`topology_fix_ga`) and flips an inside-out premesh; s12 then ends with a final
+`mris_sphere` (`final_sphere`, §3.7).
 
 ```
  ANAT_REGISTRATION (earlier step)
@@ -88,7 +93,7 @@ path (s08–s12 on the left) exactly as before.
                         ★ --rip-label template.movable   (= all vertices − V1)
    s14 parcellation     (unchanged: subject cortex.label, subject ARM2 annot)
                         then inflate2 for visualization: smoothwm and inflated rebuilt
-                        from white.preaparc (inflate2_iterations: 2, was 3 up to 3.2.0;
+                        from white.preaparc (inflate2_iterations: 2; 3 up to 3.2.0;
                         processing/inflate2_visualization.py)
    s15 white            ★ --rip-label template.cortex_movable (= cortex.label − V1)
        pial             (unchanged: fitted everywhere, V1 included)
@@ -105,8 +110,8 @@ a map of points, the same transform takes template points to T1w points. So
 `antsApplyTransformsToPoints` with the forward (T1w → template) transform moves template
 vertices onto the subject. The inverse would move subject points into the template. This is
 the documented ANTs convention, and the reviewed code agrees with it
-(`template_init.transform_points_ants`). On devtest, 99.95–99.98% of the warped vertices land
-inside the subject's brain mask.
+(`template_init.transform_points_ants`). On the old devtest set (now `dataset_devtest_bak`),
+99.95–99.98% of the warped vertices land inside the subject's brain mask.
 
 The segmentation template prior is a different case. It warps *images* (the NMT2Sym brain
 mask and atlas) into the subject, so it runs its own registration with fixed = subject and
@@ -230,13 +235,12 @@ CN picked 24 vs C 10). `"auto"` = on only when tessellated surfaces are built (s
 reconstruction on and `template_surface` off). Note it changes the segmentation itself, not
 only the surfaces.
 
-Without surface reconstruction (Brainana Lite, volume-only runs) it was on until 2026-09-30
-and is now off: there its only effect is relabelling ~200 voxels of the segmentation
-(184 on devtest 032309), with no evidence of benefit, and those voxels are unstable: a
-0.05° / 0.02 mm move of the image changed them to 147, Dice 0.47 with the original
-(`cnn_segmentation_design.md` 3.7). The fill is also not applied when a subject falls back
-to tessellation at surface time, since segmentation already ran with template surfaces in
-the config.
+Without surface reconstruction (Brainana Lite, volume-only runs) it is off too (it was on
+there up to 3.0.0): its only effect is relabelling ~200 voxels of the segmentation, with no
+evidence of benefit, and those voxels change with a 0.05° / 0.02 mm move of the image
+(measured in `cnn_segmentation_design.md` 3.7). The fill is also not applied when a subject
+falls back to tessellation at surface time, since segmentation already ran with template
+surfaces in the config. Where it runs in the segmentation step: `cnn_segmentation_design.md` 3.6.
 
 ### 3.6 Longitudinal
 
@@ -247,26 +251,21 @@ never warp anything, so `validate_template_init` does not require a transform fo
 
 ### 3.7 The spherical map (`?h.sphere`)
 
-Up to 4.0.0 every `?h.sphere` was a spectral projection: 3 Laplace–Beltrami eigenfunctions plus
-3 mean-curvature-flow steps (`processing/spherical.py`). It has no area term and squeezes the
-frontal and occipital poles. Measured as log2(share of sphere / share of midthickness area) over
-cortex, the 5th…95th percentile is −5…+1.6, with 38–47% of cortex squeezed more than 2×. That
-holds for all 5 template folders in `macaque_template_surfaces`, whose `sphere` was a copy of
-`qsphere.nofix`, and so for every template-path subject (all 181 PRIME-DE v3.1.0 subjects
-carried it byte-for-byte). Nothing inside brainana used the sphere, but surface registration
-and resampling through it did: human_mac 4.2 cross-species MSM was distorted by it.
-
-Fix (2026-12):
+`?h.sphere` is meant to be a faithful spherical map (area kept within ~2× everywhere), because
+surface registration and resampling go through it. Distortion is measured as log2(share of
+sphere / share of midthickness area) over cortex, reported as the 5th…95th percentile and the
+share of cortex squeezed more than 2×.
 
 - **Template path:** `template_zoo/fastsurfer/sub-NMT2Sym/surf/?h.sphere` is now the regular
   icosahedral sphere of the CIVET mesh. The mesh is an exact ico6 subdivision: 12 degree-5
   vertices and the rest degree 6. The sphere is rebuilt from the connectivity alone, with no
   parameters, and it is one-to-one. It measures −0.36…+0.28 and 1% squeezed, with shear
-  log2(λ1/λ2) 1.1, unchanged. Subjects still copy it, so correspondence stays the identity.
+  log2(λ1/λ2) 1.1, as before. Subjects copy it, so correspondence with the template is the identity.
   Against 6 PRIME-DE subjects' own midthickness it measures about −0.95…+0.75.
 - **Tessellation path:** s12 step 8 runs `mris_sphere -seed 1234 inflated sphere` as
   `recon-all -sphere` does, when the library key `processing.final_sphere` is `fs` (the
-  default; `spectral` restores the old map; brainana does not expose it). `mris_sphere` can stall with folded patches: on the D99 template,
+  default; `spectral` restores the old map; brainana does not expose it). `mris_sphere` can
+  stall with folded patches: on the D99 template,
   1.3% (lh) and 0.5% (rh) of triangles. `-remove_negative 1` did not clear them, and a more
   inflated input only reduced them. So `unfold_sphere_file` relaxes those patches locally:
   - gnomonic projection, a Tutte solve with the surrounding ring fixed, then back-projection;
@@ -277,6 +276,15 @@ Fix (2026-12):
   vertices moved). `qsphere` stays a copy of `sphere`, because it is s12's completion marker.
 - **QC:** `scripts/surface_qc.json` has a `sphere` block per hemisphere: area log2 p5/p50/p95,
   the share squeezed or stretched by more than 2×, and folded triangles.
+
+History (up to 4.0.0; fixed after it in 4bc7778, CHANGELOG [Unreleased]): every `?h.sphere` was a
+spectral projection, 3 Laplace–Beltrami eigenfunctions plus 3 mean-curvature-flow steps
+(`processing/spherical.py`), with no area term. It measured −5…+1.6 with 38–47% of cortex
+squeezed more than 2× (the frontal and occipital poles), on all 5 template folders in
+`macaque_template_surfaces` (their `sphere` was a copy of `qsphere.nofix`) and so on every
+template-path subject (all 181 PRIME-DE v3.1.0 subjects carried it byte-for-byte). Nothing
+inside brainana used the sphere, but surface registration and resampling through it did:
+human_mac 4.2 cross-species MSM was distorted by it.
 
 The template-repo scripts and the comparison of candidates live outside brainana:
 `macaque/NMT_surf_recon/6_make_sphere.py`, `7_sphere_qc.py`, and the page
@@ -289,10 +297,14 @@ The template-repo scripts and the comparison of candidates live outside brainana
 | `scripts/?h.template_init.json` | template dir, transform path, held label, `warped_fraction_in_mask`, `registration_suspect` |
 | `label/?h.template.V1.label` | held vertices (template indices) |
 | `label/?h.template.movable.label`, `label/?h.template.cortex_movable.label` | the rip labels s13 / s15 passed |
-| step `metadata.json` | `template_surface` (bool), `template_surface_transform` (`reused` / `registered`) |
+| step `metadata.json` | `template_surface` (bool), `template_surface_transform` (`reused` / `registered`), `template_surface_in_mask` (lower of lh/rh), `template_surface_nmt2sym_frame` (non-identity frame), `template_surface_fallback` (why it tessellated) |
 | `surf/?h.orig.noorient` | only if the orientation check had to flip `orig` |
 
-Work files of a registered transform: `work/surface_prior_registration/`.
+Work files: `work/surface_prior_registration/` (the moving brain, the `nmt2sym_frame/`
+placement, a registered transform, `nmt2sym_world_to_t1w_world.txt`). Its top-level images are
+deleted at the end of ANAT_SURFACE_RECONSTRUCTION (and ANAT_SURFACE_BASE_RECON) unless
+`general.keep_intermediates: true`; the `.txt` affines are kept
+(`architecture/work_dir_file_management.md`).
 
 ## 5. Configuration
 
@@ -303,13 +315,15 @@ anat:
       fix_V1_WM: "auto"        # true | false | "auto" (on only for tessellated surfaces)
   surface_reconstruction:
     template_surface:
-      enabled: true            # false = v3.0.0 tessellation
+      enabled: true            # false = tessellation (s08–s12, §2)
 ```
 
-Library (`fastsurfer_surfrecon/config/default.yaml`, set by the step, not by users):
-`template_init` (false in the library; the step turns it on), `template_subject_dir`
-(`template_zoo/fastsurfer/sub-NMT2Sym`), `template_xfm`, `template_freeze_label` (`V1`; `null`
-fits the whole white surface — the "B" arm).
+Library (`fastsurfer_surfrecon/config/default.yaml` and `config.py`, set by the step, not by
+users): `template_init` (false in the library; the step turns it on), `template_subject_dir`
+(`template_zoo/fastsurfer/sub-NMT2Sym`), `template_xfm`, `template_xfm_post` (ITK point map
+applied after `template_xfm` when the T1w was placed in NMT2Sym world first, §3.1),
+`template_freeze_label` (`V1`; `null` fits the whole white surface — the "B" arm),
+`processing.final_sphere` (`fs` | `spectral`, tessellation path only, §3.7).
 
 Constants, deliberately not exposed: the template (`SURFACE_PRIOR_TEMPLATE = "NMT2Sym"`,
 `SURFACE_PRIOR_TEMPLATE_SPEC = "NMT2Sym:res-05"` in `steps/anatomical.py`), s13's
@@ -397,17 +411,17 @@ image it labels).
 - **Mesh resolution.** ico6, 40962 vertices per hemisphere; tessellated meshes had 51–66k at
   0.5 mm. Enough for the placement, coarser for high-resolution (e.g. 0.27 mm) data.
 - **Registration quality is inherited.** A failed or affine-only registration misplaces V1
-  directly. s12b measures the share of the warped template's vertices inside `mask.mgz`
-  (`fraction_in_mask`; a fitted white surface is at 1.0 on every devtest reconstruction) and
-  below `MIN_FRACTION_IN_MASK = 0.95` logs a warning and records `registration_suspect` in
-  `scripts/?h.template_init.json`. It does not fall back to tessellation; whether it should,
-  and at what threshold, needs the share measured on known misregistrations first.
+  directly. Gross failures fall back to tessellation before surface reconstruction starts (§3.1): below
+  `TEMPLATE_SURFACE_MIN_IN_MASK = 0.80` of the warped template white vertices inside the brain
+  mask (`steps/anatomical.py`). Between 0.80 and 0.95, s12b runs but measures the share again
+  inside `mask.mgz` (`fraction_in_mask`; a fitted white surface is at 1.0 on every old-devtest
+  reconstruction), logs a warning below `MIN_FRACTION_IN_MASK = 0.95` and records
+  `registration_suspect` in `scripts/?h.template_init.json`; it does not fall back itself. A
+  share-in-mask check cannot see a registration that is locally wrong (e.g. at the occipital
+  pole) but keeps the surface inside the mask; the 0.80 cut was set from one start 25 mm off.
 - **Surface registration (s17) with the shipped template** would need
   `atlas/?h.folding.atlas.tif`, which is not shipped. s17 is off by default; before this
   change `registration_template` pointed to a directory that did not exist at all.
-- **Not yet run end-to-end through Nextflow**: the step was validated by calling it directly on
-  real task inputs (§6.3). The Nextflow wiring is lint-clean (no errors beyond the 93
-  pre-existing strict-syntax ones) but untested in a run.
 
 ## 8. What was tried and removed
 

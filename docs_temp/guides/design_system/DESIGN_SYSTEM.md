@@ -1,11 +1,18 @@
 # Brainana design system
 
-The single source of truth for the look of the **QC report** and the **BrainanaLite notebook**
-header. The RTD docs and the configuration generator follow `styleguide_doc.html` instead (see below).
+The single source of truth for the look of the **QC reports** (per-subject and all-subjects)
+and the **BrainanaLite notebook** header. The RTD docs and the configuration generator follow
+`styleguide_doc.html` instead (see below).
 
 Open **`styleguide_doc.html`** (in this folder) in a browser: its **§14 Brand surfaces** section is
 the live reference for these tokens and components. **`brainana-tokens.css`** is the canonical
-token + component stylesheet.
+token + component stylesheet *by intent*.
+
+**What is authoritative in practice.** What ships is the inlined copy: `_REPORT_CSS` in
+`reports.py` (whose own comment calls it the "single source of truth for the QC report
+styling") is what every report renders with, and nothing generates it from
+`brainana-tokens.css`. The two have already drifted (prose measure, below). Treat a change in
+either as incomplete until it is mirrored in the other.
 
 ## How it's distributed
 
@@ -13,16 +20,31 @@ The tokens are defined once (below) and applied per surface in the way that surf
 
 | Surface | Where the tokens live | Why |
 | --- | --- | --- |
-| QC report | inlined in `src/nhp_mri_prep/quality_control/reports.py` as `_REPORT_CSS` (+ the dropdown JS `_REPORT_JS`) | reports are portable single HTML files — no sibling CSS |
+| QC report (per subject, `sub-XXX.html`) | inlined in `src/nhp_mri_prep/quality_control/reports.py` as `_REPORT_CSS` (+ the dropdown JS `_REPORT_JS`) | reports are portable single HTML files — no sibling CSS |
+| All-subjects report (`all_subjects_report.html`) | `src/nhp_mri_prep/quality_control/dataset_report.py` inlines `_REPORT_CSS + _DATASET_CSS` (and `_REPORT_JS`) | same portability; `_DATASET_CSS` only adds the subject switcher, the Subject / By-step mode pill and subject links, all on `--bn-*` variables |
 | Notebook header | inline `style="…"` attributes in `examples/BrainanaLite.ipynb` cell 0 | Colab sanitizes `<style>`/external CSS in markdown cells |
 | Style guide (`styleguide_doc.html` §14) | a `.brand`-scoped copy for the previews | keeps brand variables away from the guide's docs chrome |
 
-The **RTD docs** (`docs/*.rst`) and the **configuration generator** (`docs/_static/config_generator.html`, restyled 2026-10-09 to match the docs) are a separate surface and do **not** use these tokens: they keep
+The **RTD docs** (`docs/*.rst`) and the **configuration generator** (`docs/_static/config_generator.html`, restyled 2026-10-09 to match the docs) are a separate surface and do **not** use the token set: they keep
 `sphinx_rtd_theme` with a purple/green accent swap in `docs/_static/custom.css`. Their rules
 (palette, diagrams, emphasis, admonitions, figures) live in **`styleguide_doc.html`** §1–13.
+The one deliberate borrowing: `custom.css` uses the brand cream `--bn-surface` `#fffddd` (as a
+literal) for the sidebar logo header, hover/active rows, the mobile top bar and the group
+captions, and the `--bn-bg`/`--bn-border` values for code blocks. Borrowing a value like this is
+fine; the docs do not otherwise follow the rules on this page.
 
 When you change a token, update `brainana-tokens.css` here **and** mirror the value into
 the surfaces above (they each carry their own copy by necessity).
+
+**Known drift (as of 2026-12-14, documented, not fixed):**
+
+- **Prose measure.** `brainana-tokens.css` says `--bn-measure:760px`; `_REPORT_CSS` ships
+  `--bn-measure:960px`. Reports render at 960px.
+- **Notebook header** (`examples/BrainanaLite.ipynb` cell 0) uses its own values, not the
+  tokens: accent `#fff999` (heading underline, callout left border), borders `#b8b8b8`, muted
+  text `#666`, links `rgb(171, 160, 7)`, a `#d8d0a0` border on the Drive callout, and no IBM
+  Plex (it inherits the notebook's font). It does share `--bn-bg` `#fffeee` (header card) and
+  `--bn-surface` `#fffddd` (inline code chips).
 
 ## Tokens
 
@@ -45,19 +67,20 @@ the surfaces above (they each carry their own copy by necessity).
 | radius | card `10px` · inset `8px` · chip `6px` · pill `999px` | |
 | font (sans) | `"IBM Plex Sans", system-ui, …` | all reading text |
 | font (mono) | `"IBM Plex Mono", ui-monospace, …` | code / paths / values only |
-| rhythm | `16px` / line-height `1.5`; paragraphs `16px`; headings `24/16`, line-height `1.25`; prose measure `760px` | GitHub-calibrated |
+| rhythm | `16px` / line-height `1.5`; paragraphs `16px`; headings `24/16`, line-height `1.25`; prose measure `760px` (the QC reports ship `960px`, see Known drift) | GitHub-calibrated |
 
 ## Rules
 
 - **Sans everywhere** (IBM Plex Sans). Monospace is reserved for literal code, file paths,
   and config values. Plex loads via a Google-Fonts `@import` with a system-sans fallback
-  (offline reports render in the system font).
+  (offline reports render in the system font). The notebook header is the exception (no
+  Plex; see Known drift).
 - **Yellow (`--bn-accent`) is decorative** — heading underlines, the brand chip, hover
   tints. Never used for body text and never to signal state.
 - **State uses the semantic green/red/amber**, tuned earthy so they sit with the cream.
 - **One interactive accent**: links/interactive text use `--bn-link` (mustard).
 - **GitHub-style reading comfort**: the rhythm tokens above (16/1.5, generous heading and
-  paragraph spacing, a ~760px prose measure, light hairlines, calm code blocks) are the
+  paragraph spacing, a ~760px prose measure (960px in the shipped reports), light hairlines, calm code blocks) are the
   source of the comfortable feel — not the typeface.
 
 ## QC report — surface-specific notes
@@ -68,13 +91,16 @@ the surfaces above (they each carry their own copy by necessity).
   `ses-001` `run-1` `task-rest`; subject-level anat → `subject-level`) › T1w/T2w (uppercase
   **eyebrow**) › figure (linked title + optional caption + **borderless** image). No
   indentation — levels read by treatment, not nesting depth.
-- **Run status** is calm: neutral card, ink headline, colour only on a `Pass`/`Fail` badge
-  and a thin left border.
+- **Run status** is calm: neutral card, ink headline, colour only on the badge and a thin
+  left border. Three states (`run_status.py`): `.status.ok` (`Pass`), `.status.warn`
+  (`Pass with warnings` — the run finished but some tasks failed and were skipped) and
+  `.status.fail` (`Fail`, early abort). The input-header findings card (`data_findings.py`)
+  reuses the same classes: `warn` for `Action needed`, `ok` for `Repaired`.
 - The top bar is a fixed flat bar; multi-group modalities use a native `<details>`
   dropdown closed by a tiny capture-phase script (no jQuery/Bootstrap).
 
 ## Components (see `styleguide_doc.html` §14)
 
 `.bn-card` · `.bn-callout` · `.bn-code` / `.bn-tag` · `.bn-btn` (`.ghost`) ·
-`.bn-badge` (`.ok` / `.fail` / `.warn`) · `.bn-status` (`.ok` / `.fail`) ·
+`.bn-badge` (`.ok` / `.fail` / `.warn`) · `.bn-status` (`.ok` / `.warn` / `.fail`) ·
 `.bn-h1` / `.bn-h2` underlines.

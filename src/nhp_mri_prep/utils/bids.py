@@ -31,7 +31,7 @@ import json
 #   * ``atlas`` first -- atlas-<n>_space-<sp>_sub-<id>.nii.gz. Subject-last is a
 #     declared deviation (see DECLARED_DEVIATIONS); leading ``atlas-`` is what the
 #     viewer and utils/templates.py glob on.
-# See docs_temp/update_instruction/name_guideline.md before moving any of them.
+# See docs_temp/guides/naming.md before moving any of them.
 BIDS_ENTITY_ORDER = [
     "atlas",
     "sub",

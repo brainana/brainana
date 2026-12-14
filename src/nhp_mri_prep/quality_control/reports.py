@@ -212,7 +212,7 @@ _XFM_COREG_LABELS: Dict[str, str] = {
 
 # APA 7 references for the Methods section. Key = exact in-text citation (Author et al., YEAR).
 # Only references whose key appears in the methods body are included in the report.
-# Full reference: docs_temp/paper/methods_reference.md
+# Full reference: docs_temp/methods/methods_reference.md
 _METHODS_REFERENCE_MAP = {
     "Avants et al., 2008": (
         "Avants, B. B., Epstein, C. L., Grossman, M., & Gee, J. C. (2008). Symmetric diffeomorphic "

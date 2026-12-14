@@ -1,6 +1,6 @@
 """Training-stack checks for the segmentation CNN (fastsurfer_nn).
 
-Each test pins a bug found in the 2026-11 review (docs_temp/t2w_segmentation_training.md):
+Each test pins a bug found in the 2026-11 review (docs_temp/methods/segmentation_training.md):
 augmentation probabilities were ignored, cortex weights used sparse IDs on dense labels,
 plot colours were shifted by one, the LR schedule counted iterations as epochs, resume
 was off by two epochs, a failed pretrained load trained from scratch silently, and the

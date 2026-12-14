@@ -1,5 +1,8 @@
 # Conform: register the brain, not the scan
 
+Field report: v3.1.0 · Fixed in: v3.2.0 (both parts: brain-centred registration and the
+full-FOV output).
+
 Field report (v3.1.0 Docker, 2026-10): a T1w with the neck and shoulders in view
 (`dataset_CM`, 190 × 240 × 240 mm, 1 mm) conformed upside down; skull stripping and
 everything after it failed, and the run reported success. The user had to crop by hand.
@@ -27,7 +30,9 @@ For `modal == "anat"` only, between the skull strip and the rigid registration:
 1. `crop_to_nonzero_bbox` (`utils/mri.py`) crops `brain_for_conform` to its nonzero bounding
    box → `brain_for_reg.nii.gz`. Margin per axis is `max(25% of the brain's extent, 16 mm)`
    (`DEFAULT_CONFORM_REG_CROP_MARGIN_FRACTION`, `DEFAULT_CONFORM_REG_CROP_MIN_MM`), clipped to
-   the image.
+   the image. `brain_for_reg`, `brain_for_conform` and `template_padded*` are scratch: pruned
+   at the end of the task unless `general.keep_intermediates`
+   (`architecture/work_dir_file_management.md`).
    - Why a fraction and not voxels: voxel sizes span 0.25–1.5 mm, so voxels are the wrong
      unit; a fraction of the brain scales across species.
    - Why the 16 mm floor: it is two of FLIRT's coarsest (8 mm) voxels, which matters for

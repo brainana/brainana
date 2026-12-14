@@ -2,7 +2,7 @@
 """Apply a version bump across every file the release ritual touches.
 
 This is the executable form of section 4 ("What to update on release") in
-``docs_temp/update_instruction/version_guideline.md``. That table is the source
+``docs_temp/guides/version.md``. That table is the source
 of truth; this script exists because the doc's own verification step is a manual
 grep, which has the same forget-to-run failure mode as the bump itself.
 
@@ -317,7 +317,7 @@ def main() -> int:
         print(f"\nNo remaining references to {old} in the release file set.")
 
     print(
-        "\nNot handled here (see version_guideline.md):\n"
+        "\nNot handled here (see docs_temp/guides/version.md):\n"
         "  uv pip install -e .                          refresh dist-info, or pytest fails\n"
         f"  docker build --build-arg BRAINANA_VERSION={new} ...   Dockerfile does not read pyproject"
     )

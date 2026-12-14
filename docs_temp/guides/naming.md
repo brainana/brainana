@@ -34,7 +34,8 @@ That is not hypothetical. The longitudinal stream shipped marking its products
 consequences, none of which announced itself:
 
 - a timepoint's own `acq-mprage` was overwritten, so two acquisitions in one
-  session resolved to one filename — see layer (2) above;
+  session resolved to one filename — a collision, so one of the two published
+  files silently stood in for both (`publishDir` uses `overwrite: false`);
 - no consumer could tell a stream marker from an acquisition label;
 - the QC report groups anatomical figures by their identity entities, so
   `ses-001` and `ses-001 + acq-long` read as two different sessions. A
@@ -56,12 +57,12 @@ collapsed the nav back to one entry per session with no report change at all.
 4. **The validator** — `validate_output_name()`, plus
    `scripts/check_output_naming.py` for a whole tree.
 5. **The published docs** — `docs/outputs.rst` (the actual filenames). The rule
-   itself is not published; it lives in `ENTITY_ROLES` and this guideline.
+   itself is not published; it lives in `ENTITY_ROLES` and this guide.
 6. **`brainana-viewer`'s data contract** — `docs/data-contract.md` in that repo.
    It names specific output shapes; two of the deviations in Part 3 exist for it.
 
-Plus the drift guards: `tests/test_output_naming_contract.py` and the two
-pattern checks in `tests/test_nextflow_script_bodies.py`.
+Plus the drift guards: `tests/test_output_naming_contract.py` and the naming
+checks in `tests/test_nextflow_script_bodies.py` (Part 5).
 
 ### `BIDS_ENTITY_ORDER`: positions are a contract
 
@@ -151,13 +152,22 @@ every QC source being a preprocessed image.
 
 ### `space` — reference frames
 
-`scanner`, `T2wScanner`, `T1w`, `bold`, `fsnative`, `base`, and the output-space
-label (`NMT2Sym`, or literally `template` for a custom template file — see
-`space_label_for()` in `utils/templates.py`).
+`scanner`, `T2wScanner`, `T1w`, `T2w`, `bold`, `fsnative`, `base`, and the
+output-space label (`NMT2Sym`, or literally `template` for a custom template file —
+see `space_label_for()` in `utils/templates.py`).
 
 `space-T1w` is **relative**: it means *this subject-session's own conformed T1w
 grid*. That is why base-space products say `space-base` rather than `space-T1w` —
 the latter would name two different grids identically.
+
+`space-T2w` (since 4.0.0) is the same idea for a **T2w-only** subject: the
+anatomical space is the subject's own conformed T2w grid, so its preprocessed
+anatomicals, atlases and the func outputs registered to it say `space-T2w` where a
+T1w subject's say `space-T1w`. `ANAT_PUBLISH_PHASE1` in `modules/anatomical.nf`
+picks the label from the anatomical's role, and `workflows/functional_workflow.nf`
+treats `space-T1w_` and `space-T2w_` alike as "the anatomical space". A secondary
+T2w of a T1w subject is still published on the T1w grid (`space-T1w_desc-preproc_T2w`).
+Anything that reads the anatomical frame back off a name must accept both.
 
 ### Other entities brainana writes
 
@@ -178,7 +188,8 @@ purpose**. Each is in `DECLARED_DEVIATIONS` with its reason;
 
 ### `_brain` suffix tail
 
-`<prefix>_space-T1w_desc-preproc_T1w_brain.nii.gz` — a second token after the
+`<prefix>_space-T1w_desc-preproc_T1w_brain.nii.gz` (and, for a T2w-only subject,
+`<prefix>_space-T2w_desc-preproc_T2w_brain.nii.gz`) — a second token after the
 BIDS suffix, so no BIDS parser can read it back, including brainana's own input
 validator (`discover_bids_for_nextflow.py`, which takes the last `_`-token as the
 suffix). Kept because `brainana-viewer`'s data contract names it in the
@@ -196,7 +207,8 @@ two repos, and invalidate every existing output tree.
 
 Real dev-test data carries `test-xxx`. It is preserved verbatim, in its original
 position, rather than dropped — dropping it would collapse two runs that differ
-only by it onto one filename, which by layer (2) of Part 1 is a missing file.
+only by it onto one filename — the same collision as the `acq-mprage` case in
+Part 1, which means a missing file.
 
 Note the asymmetry this creates and live with it knowingly: the stem-preserving
 helper keeps such an entity *in place*, while the parse-and-rebuild helper emits
@@ -260,7 +272,7 @@ it at the `others` slot. Both are stable and neither drops it.
 |---|---|
 | `derive_output_name()` raising `NamingConflictError` | Setting an identity entity that the raw data already set differently; any duplicated key |
 | `tests/test_output_naming_contract.py` | One case per defect class the audit found; every name in `docs/outputs.rst` validating **and** round-tripping; the roles and order tables agreeing |
-| `tests/test_nextflow_script_bodies.py` (two pattern checks) | Splicing a `desc` into a stem by string replacement; taking a stem from anything but a naming template |
+| `tests/test_nextflow_script_bodies.py` (naming checks) | Splicing a `desc` into a stem by string replacement; taking a stem from anything but a naming template; a process with no `publishDir` path (`test_every_process_declares_a_publish_dir`, plus `test_the_config_default_publish_dir_still_has_no_path`); `ANAT_PUBLISH_PHASE1` naming the native space from the role — `space-T1w` vs `space-T2w`, incl. `_brain` (`test_publish_phase1_names_the_native_space`, `test_publish_phase1_callers_pass_a_role`) |
 | `scripts/check_output_naming.py` | A real output tree, grouped by violation class, non-zero exit on anything undeclared |
 | `modules/anatomical.nf` `validate_preproc_modality()` | The publish step's rewritten name not ending in a recognised suffix |
 
@@ -338,7 +350,8 @@ Two general lessons. A helper that re-inserts at a canonical position will *move
 a token in any name whose convention is not canonical — and this repo has such a
 convention on purpose (Part 3). And a regex value class that admits `.`
 (for `res-0.5`) will swallow `.nii.gz` when applied to a full filename rather than
-a stem; `_FRAME_TOKEN` excludes it for that reason.
+a stem; `_FRAME_TOKEN` (in `steps/anatomical.py`, beside `_rename_to_scanner_space()`)
+excludes it for that reason — same value class as `utils.bids._BIDS_SPACE_RE`.
 
 ### Groovy has its own parsers
 

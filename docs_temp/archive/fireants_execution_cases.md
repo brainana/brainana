@@ -1,5 +1,7 @@
 # FireANTs Execution Cases
 
+> **Archived 2026-12-14.** Superseded: FireANTs now also runs on the CPU (baseline optimizer, `registration.fireants_allow_cpu`), so "GPU only" below no longer holds. Current reference: `architecture/device_management.md` (Registration engine section).
+
 This note summarizes when FireANTs runs and when the pipeline uses ANTs CPU.
 
 ## Key Principle

@@ -5,10 +5,9 @@ entrypoint flags, local/CLI flags, BIDS-discovery arguments, Nextflow `params.`*
 environment variables — plus how they are resolved, the connector convention, known
 footguns, and the roadmap for making the parameter surface more standard and robust.
 
-> This document supersedes the old split between `ARGUMENT_REFERENCE.md` (what you can
-> pass) and `PARAMETER_MANAGEMENT.md` (how it is resolved). `ARGUMENT_REFERENCE.md` now
-> points here. Keep this file in sync with the code — see
-> [§11 Where arguments are defined in code](#11-where-arguments-are-defined-in-code).
+> Keep this file in sync with the code — see
+> [§11 Where arguments are defined in code](#11-where-arguments-are-defined-in-code). The
+> checklists for adding, changing or removing a parameter are in [config.md](config.md).
 
 ---
 
@@ -115,7 +114,11 @@ uses the value*, not an invocation layer (discovery is a subprocess of `run_brai
 > `nextflow.config` `params{}` — config params are read-only to the script, which pinned every
 > GPU process to CPU.
 > - `python_exe` — the active venv/conda `python3` (else bare `python3`), for config-parse
-> helper calls only.
+> helper calls only. Assigned outside `params{}` (`params.python_exe = …`).
+> - `stage_in_mode` — `symlink` or `copy`: how tasks receive their inputs, decided by a probe
+> that creates and reads a symlink in the work dir at config-parse time (any failure →
+> `copy`). Assigned outside `params{}` and shown in the run banner. Override with the env var
+> `BRAINANA_STAGE_IN_MODE` (§3.5), not the flag.
 
 ### 3.2 Bash-wrapper flags (consumed before Nextflow)
 
@@ -174,10 +177,14 @@ differs from the flag name need an entry:
 | `NXF_WORK`             | entrypoint / run_brainana.sh           | Nextflow work dir (process scratch).                  |
 | `NXF_HOME`             | entrypoint / run_brainana.sh           | Nextflow home (cache, history).                       |
 | `NXF_LAUNCH_DIR`       | entrypoint / run_brainana.sh           | Dir Nextflow launches from (`.nextflow/` lives here). |
-| `NXF_MAX_CPUS`         | Docker env (default `8`)               | Executor CPU cap. **Not a CLI param.**                |
-| `NXF_MAX_MEMORY`       | Docker env (default `20g`)             | Executor memory cap. **Not a CLI param.**             |
+| `NXF_MAX_CPUS`         | user (default `8`)                     | Executor CPU cap. **Not a CLI param.** In Docker, `entrypoint.sh` clamps it to the container's CPU limit (cgroup quota, else `nproc`) with a warning. |
+| `NXF_MAX_MEMORY`       | user (default `20g` / `20 GB`)         | Executor memory cap. **Not a CLI param.** In Docker, `entrypoint.sh` clamps it to ~90% of the container's memory limit with a warning. |
 | `NXF_NO_DOCKER`        | `--no_docker` sets it                  | Disable Docker for Nextflow tasks.                    |
 | `NXF_ANSI_LOG`         | optional (`true` default)              | Set `false` to disable colored logs.                  |
+| `NXF_LOG`              | user, else run_brainana.sh             | Nextflow log file; defaults to `$NXF_HOME/logs/nextflow.log` (passed as `-log`). |
+| `NXF_VER`              | run_brainana.sh (default `25.10.2`)    | Pins the Nextflow version for local runs (the image already exports it); keep in sync with `ARG NEXTFLOW_VERSION` in the Dockerfile. |
+| `BRAINANA_STAGE_IN_MODE` | user (optional)                      | `copy` or `symlink`; overrides the work-dir probe that sets `params.stage_in_mode`. Any other value → the probe decides. |
+| `BRAINANA_DRY_RUN`     | user (optional)                        | `1` → `run_brainana.sh` prints the assembled Nextflow command and exits, without BIDS discovery or Nextflow (§10). |
 | `FS_LICENSE`           | entrypoint from `--freesurfer_license` | FreeSurfer license path.                              |
 | `CUDA_VISIBLE_DEVICES` | entrypoint (emptied when no GPU)       | Forces CPU fallback when no GPU is accessible.        |
 | `DISPLAY`              | entrypoint (`:99` via Xvfb)            | Virtual display for QC snapshots.                     |
@@ -202,8 +209,9 @@ spellings are accepted as **aliases**.
 provides an **allowlist-driven normalizer** (`normalize_flag` + `KNOWN_FLAGS`, loaded from
 `known_flags.txt`). Before args reach Nextflow it rewrites `--foo-bar` →
 `--foo_bar`, but **only when `foo_bar` is a known flag name**. This is the single choke
-point both the Docker and local paths pass through. `entrypoint.sh` additionally recognizes
-the underscore spellings of the four flags it consumes for its own logic.
+point both the Docker and local paths pass through. `entrypoint.sh` runs the same
+`normalize_flag` over its arguments before matching the four flags it consumes, so it only
+matches the canonical underscore spellings — there is no hard-coded alias table anywhere.
 
 Guarantees:
 
@@ -316,13 +324,16 @@ run with a descriptive message.
 Tracks work to make the parameter surface more standard and robust. Status as of this
 revision.
 
-1. **Connector unification — DONE.** Underscore canonical + hyphen aliases via the
-  allowlist normalizer in `run_brainana.sh` and alias recognition in `entrypoint.sh`.
-   User docs (`docs/usage_notes.rst`, `docs/faq.rst`) updated. See [§4](#4-connector-convention).
-2. **Unknown-flag guard — DONE.** `main.nf` (after `paramResolver.initialize`) errors on any
-  `params.X` not in a canonical `KNOWN_PARAMS` set, listing the known params and hinting at
-   the `--output_space` mistake. Catches `--custom-template`. Composes with item 1 because
-   the normalizer leaves unknown tokens verbatim. See [§5](#5-unknown-flag-behavior).
+1. **Connector unification — DONE.** Underscore canonical + hyphen aliases via the shared
+  allowlist normalizer `normalize_flag` in `flags.sh`, which both `run_brainana.sh` and
+   `entrypoint.sh` source — no hard-coded alias tables. User docs (`docs/usage_notes.rst`,
+   `docs/faq.rst`) updated. See [§4](#4-connector-convention).
+2. **Unknown-flag guard — DONE.** The allowlist is `known_flags.txt` (`KNOWN_FLAGS` in
+  `flags.sh`, `KNOWN_PARAMS` in `main.nf`, both loaded from that file), checked at three
+   layers: `entrypoint.sh`, `run_brainana.sh`, and `main.nf` (after
+   `paramResolver.initialize`). The error lists the offending flags with the `USAGE.txt`
+   text and hints at the `--output_space` mistake. Catches `--custom-template`. Composes with
+   item 1 because the normalizer leaves unknown tokens verbatim. See [§5](#5-unknown-flag-behavior).
 3. `**--custom-template` typo fix — DONE.** `scripts/scratch/test_brainana_docker.sh` now
   uses `--output_space /custom_template.nii.gz`.
 4. `**freesurfer_license` forwarding — DONE.** No longer forwarded to Nextflow: `entrypoint.sh`
