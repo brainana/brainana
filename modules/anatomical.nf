@@ -617,7 +617,7 @@ from nhp_mri_prep.steps.anatomical import anat_surface_reconstruction
 from nhp_mri_prep.steps.surface_longitudinal import collect_base_inputs
 from nhp_mri_prep.steps.types import StepInput
 from nhp_mri_prep.utils.nextflow import (
-    load_config, normalize_session_id, save_metadata
+    load_config, move_into_task_output, normalize_session_id, save_metadata
 )
 from pathlib import Path
 import os
@@ -697,30 +697,9 @@ expected_path = Path('fastsurfer') / expected_subject_id
 if not output_subject_dir.exists():
     raise FileNotFoundError(f"Surface reconstruction output not found: {output_subject_dir}")
 
-# Get absolute paths for reliable copying
-output_abs = output_subject_dir.resolve()
-expected_abs = expected_path.resolve()
-
-# Create the expected path location
-expected_abs.parent.mkdir(parents=True, exist_ok=True)
-
-# Remove existing symlink/directory if it exists
-if expected_abs.exists() or expected_abs.is_symlink():
-    import shutil
-    if expected_abs.is_symlink() or expected_abs.is_file():
-        expected_abs.unlink()
-    elif expected_abs.is_dir():
-        shutil.rmtree(expected_abs)
-
-# Move, not copy: both sides live in this task's directory, so this is a rename
-# rather than a second copy of the whole subject tree. work/ is declared by no
-# output: block (the longitudinal and base reconstructions do the same).
-import shutil
-shutil.move(str(output_abs), str(expected_abs))
-
-# Verify the expected path exists (check relative path for Nextflow)
-if not expected_path.exists():
-    raise FileNotFoundError(f"Failed to create expected output path: {expected_path} (absolute: {expected_abs})")
+# Move, not copy, the subject tree out of work/ (a rename, not a second copy).
+# Refuses anything that is not a directory this task made.
+move_into_task_output(output_subject_dir, expected_path)
 
 # Write actual subject ID to a file for downstream processes
 with open('actual_subject_id.txt', 'w') as f:
@@ -792,7 +771,9 @@ process ANAT_SURFACE_BASE_TEMPLATE {
     \${PYTHON:-python3} <<EOF
 from nhp_mri_prep.steps.surface_longitudinal import build_base_template
 from nhp_mri_prep.steps.types import StepInput
-from nhp_mri_prep.utils.nextflow import config_value, load_config, save_metadata
+from nhp_mri_prep.utils.nextflow import (
+    config_value, load_config, move_into_task_output, save_metadata
+)
 from pathlib import Path
 import shutil
 
@@ -849,16 +830,7 @@ base_nii_name = Path(result.additional_files['base_nii']).name
 # requires the *declared* path to exist afterwards, and publishDir copies from
 # there either way. (The staged inputs above are a different matter: those
 # symlink into upstream tasks' work dirs and must stay real copies.)
-expected_path = Path('fastsurfer') / base_subject_id
-expected_path.parent.mkdir(parents=True, exist_ok=True)
-if expected_path.resolve() != result.output_file.resolve():
-    # rmtree first: shutil.move into an existing directory nests instead of
-    # replacing.
-    if expected_path.exists():
-        shutil.rmtree(expected_path)
-    shutil.move(str(result.output_file), str(expected_path))
-if not expected_path.exists():
-    raise FileNotFoundError('Base template not found at ' + str(expected_path))
+expected_path = move_into_task_output(result.output_file, Path('fastsurfer') / base_subject_id)
 
 # The transforms and the NIfTI travel as their own outputs so the next stages can
 # stage just what they need instead of the whole tree. Read from expected_path,
@@ -1086,7 +1058,7 @@ process ANAT_SURFACE_BASE_RECON {
     \${PYTHON:-python3} <<EOF
 from nhp_mri_prep.steps.surface_longitudinal import reconstruct_base
 from nhp_mri_prep.steps.types import StepInput
-from nhp_mri_prep.utils.nextflow import load_config, save_metadata
+from nhp_mri_prep.utils.nextflow import load_config, move_into_task_output, save_metadata
 from pathlib import Path
 import shutil
 
@@ -1145,14 +1117,7 @@ result = reconstruct_base(
 # requires the *declared* path to exist afterwards, and publishDir copies from
 # there either way. (The staged inputs above are a different matter: those
 # symlink into upstream tasks' work dirs and must stay real copies.)
-expected_path = Path('fastsurfer') / base_id
-expected_path.parent.mkdir(parents=True, exist_ok=True)
-# rmtree first: shutil.move into an existing directory nests instead of replacing.
-if expected_path.exists():
-    shutil.rmtree(expected_path)
-shutil.move(str(result.output_file), str(expected_path))
-if not expected_path.exists():
-    raise FileNotFoundError('Base reconstruction not found at ' + str(expected_path))
+move_into_task_output(result.output_file, Path('fastsurfer') / base_id)
 
 save_metadata(result.metadata)
 
@@ -1202,7 +1167,7 @@ process ANAT_SURFACE_RECONSTRUCTION_LONG {
 from nhp_mri_prep.steps.surface_longitudinal import run_long_timepoint
 from nhp_mri_prep.steps.types import StepInput
 from nhp_mri_prep.utils.bids import longitudinal_bids_name
-from nhp_mri_prep.utils.nextflow import load_config, save_metadata
+from nhp_mri_prep.utils.nextflow import load_config, move_into_task_output, save_metadata
 from pathlib import Path
 import shutil
 
@@ -1261,14 +1226,7 @@ result = run_long_timepoint(
 # requires the *declared* path to exist afterwards, and publishDir copies from
 # there either way. (The staged inputs above are a different matter: those
 # symlink into upstream tasks' work dirs and must stay real copies.)
-expected_path = Path('fastsurfer') / long_id
-expected_path.parent.mkdir(parents=True, exist_ok=True)
-# rmtree first: shutil.move into an existing directory nests instead of replacing.
-if expected_path.exists():
-    shutil.rmtree(expected_path)
-shutil.move(str(result.output_file), str(expected_path))
-if not expected_path.exists():
-    raise FileNotFoundError('Longitudinal output not found at ' + str(expected_path))
+expected_path = move_into_task_output(result.output_file, Path('fastsurfer') / long_id)
 
 with open('actual_subject_id.txt', 'w') as f:
     f.write(long_id)

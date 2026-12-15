@@ -181,3 +181,70 @@ def test_local_optimum_detects_shift():
     assert at0 > best
     at0, best = check_run.local_optimum(brain, np.roll(brain, 3, axis=0), m)
     assert at0 < best
+
+
+def _work_dir(run_tree, t0: float) -> Path:
+    """Two finished tasks: CONFORM (ab/cdef12) and QC_X (12/345678), which stages
+    CONFORM's output by symlink, as under symlink staging. All files predate .exitcode."""
+    import os
+
+    wd = run_tree.parent / "wd"
+    up = wd / "ab" / "cdef12aa"
+    down = wd / "12" / "345678bb"
+    (up / "work").mkdir(parents=True)
+    (down).mkdir(parents=True)
+    (up / "work" / "brain.nii.gz").write_bytes(b"x")
+    os.symlink(up / "work" / "brain.nii.gz", down / "brain.nii.gz")
+    for d in (up, down):
+        (d / ".command.sh").write_text("true")
+        (d / ".exitcode").write_text("0")
+        for p in d.rglob("*"):
+            if not p.is_symlink():
+                os.utime(p, (t0, t0))
+        os.utime(d / ".exitcode", (t0 + 10, t0 + 10))
+    with (run_tree / "nextflow_reports/nextflow_trace.txt").open("a") as f:
+        csv.writer(f, delimiter="\t").writerow(
+            ["2", "12/345678", "2", "QC_WF:QC_X (a)", "COMPLETED", "0", "", "1s", "1s", "", "1 GB", "", "", ""])
+    for p in (run_tree.parent / "bids").rglob("*"):
+        os.utime(p, (t0 - 100, t0 - 100))
+    return wd
+
+
+def _integrity(run_tree, wd):
+    _, rep = check_run.run_checks(run_tree, work_dir=wd, sections=["integrity"])
+    return {(r.check, r.status): r for r in rep.results}
+
+
+def test_untouched_work_dir_and_inputs_pass(run_tree):
+    import time
+
+    wd = _work_dir(run_tree, time.time() - 1000)
+    res = _integrity(run_tree, wd)
+    assert ("staged writes", "PASS") in res
+    assert ("input dataset unchanged", "PASS") in res
+
+
+def test_write_through_a_staged_link_fails(run_tree):
+    """QC_X writes onto its staged input: CONFORM's file changes after CONFORM finished."""
+    import time
+
+    t0 = time.time() - 1000
+    wd = _work_dir(run_tree, t0)
+    (wd / "12" / "345678bb" / "brain.nii.gz").write_bytes(b"overwritten")
+    res = _integrity(run_tree, wd)
+    fail = res[("write into finished task", "FAIL")]
+    assert "ANAT_CONFORM" in fail.detail and "QC_WF:QC_X (a)" in fail.detail
+
+
+def test_changed_input_dataset_fails(run_tree):
+    import time
+
+    wd = _work_dir(run_tree, time.time() - 1000)
+    (run_tree.parent / "bids" / "sub-a" / "anat" / "sub-a_T1w.nii.gz").write_bytes(b"x")
+    res = _integrity(run_tree, wd)
+    assert "sub-a_T1w.nii.gz" in res[("input dataset unchanged", "FAIL")].detail
+
+
+def test_missing_work_dir_only_warns(run_tree):
+    res = _integrity(run_tree, run_tree.parent / "nope")
+    assert ("staged writes", "WARN") in res

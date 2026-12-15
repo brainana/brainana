@@ -185,7 +185,16 @@ FUNC_COMPUTE_TSNR rerun when an older work dir is resumed.
 - `pytest tests`: 1147 passed, 3 skipped. `tests/test_work_dir_storage.py` covers pruning
   (outputs and link chains kept, the opt-out, no escape through links, emptied dirs
   removed), the validator and the config wiring.
-- Smoke comparison, 2026-12-11, quick tier (session_longitudinal; subjects noSesT1T2,
+- Review follow-up (2026-12-15: `move_into_task_output`, fail-safe pruning,
+  `check_staged_writes`). `pytest tests`: 1156 passed, 3 skipped. Quick-tier smoke with
+  the default (symlink) staging, written to `preproc/smoke_workdir/quick_session_longitudinal/`:
+  `check_run.py` PASS 64/64, including the two new checks (206 tasks: no file changed after
+  its task finished; the input dataset unchanged). All 7 surface tasks (3 cross-sectional,
+  base template, base recon, 2 long) moved their trees with the helper: nothing nested,
+  nothing left in the cross-sectional or base `work/` (each long task keeps its
+  work-local copies of the staged base and cross trees, by design). Work dir 1061 MB,
+  output 707 MB, no symlinks published.
+- Smoke comparison, 2026-12-11 (run folders since deleted), quick tier (session_longitudinal; subjects noSesT1T2,
   T2only, funcOnly, long3Ses; NMT2Sym:res-1; GPU on), under
   `/mnt/DataDrive3/xliu/prep_test/brainana_test/preproc/smoke_workdir/`:
   `copy/` (new code, `BRAINANA_STAGE_IN_MODE=copy`), a `-resume` of `copy/` in symlink

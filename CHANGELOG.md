@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The work directory is about half the size.** Task inputs are now linked rather than copied wherever the work directory supports symlinks; elsewhere they are copied as before. Set `BRAINANA_STAGE_IN_MODE=copy` (or `symlink`) to choose. The run log shows which mode is in use.
+- **Large intermediates (warps, bias fields, N4 images) are deleted from the work directory** once each step's outputs exist. Set `general.keep_intermediates: true` to keep them for debugging. Outputs and `-resume` are not affected.
+
 ### Fixed
 
 - **`?h.sphere` now represents cortical area faithfully.** It used to be a quick spectral projection that squeezed the frontal and occipital poles more than 10×. Template-path subjects now get the NMT2Sym template's icosahedral sphere, and tessellated subjects get FreeSurfer `mris_sphere`. Re-run anything computed through the old sphere, such as surface registration or resampling.

@@ -133,6 +133,51 @@ def create_output_link(source_file, target_file):
         shutil.copy2(str(source_resolved), str(target_path))
 
 
+def _inside(path: Union[str, Path], root: str) -> bool:
+    """Whether the real ``path`` is ``root`` or under it (``root`` already realpath'd)."""
+    real = os.path.realpath(path)
+    return real == root or real.startswith(root + os.sep)
+
+
+def move_into_task_output(
+    src: Union[str, Path],
+    dest: Union[str, Path],
+    task_dir: Union[str, Path] = ".",
+) -> Path:
+    """Move a directory this task made to its declared output path, replacing what is there.
+
+    A rename inside the task dir, so no second copy of a large tree (e.g. a FastSurfer
+    subject). Refuses a ``src`` that is a symlink, not a directory, or not physically
+    inside ``task_dir``: under symlink staging a staged input resolves into an upstream
+    task or the BIDS dataset, and moving it would take it away from its owner. An
+    existing ``dest`` is removed first, because ``shutil.move`` into an existing
+    directory nests instead of replacing. A no-op when ``dest`` already is ``src``.
+
+    Returns:
+        ``dest`` as a Path.
+    """
+    src = Path(src)
+    dest = Path(dest)
+    real_task = os.path.realpath(task_dir)
+    if src.is_symlink() or not src.is_dir():
+        raise ValueError(f"Not a directory made by this task (symlink or missing): {src}")
+    if not _inside(src, real_task) or os.path.realpath(src) == real_task:
+        raise ValueError(f"Refusing to move {src}: it is not inside this task's directory")
+    if os.path.realpath(dest) == os.path.realpath(src):
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if not _inside(dest.parent, real_task):
+        raise ValueError(f"Refusing to move into {dest}: it is not inside this task's directory")
+    if dest.is_symlink() or dest.is_file():
+        dest.unlink()
+    elif dest.is_dir():
+        shutil.rmtree(dest)
+    shutil.move(str(src), str(dest))
+    if not dest.is_dir():
+        raise FileNotFoundError(f"Failed to move {src} to {dest}")
+    return dest
+
+
 def _link_chain_targets(link: Path) -> List[Path]:
     """Every path a symlink leads through, ending at the real file (absolute, unresolved hops)."""
     hops = []
@@ -165,24 +210,46 @@ def prune_task_scratch(
     Nothing outside ``scratch_dir`` is touched, and links are removed, never followed.
 
     Skipped entirely when ``general.keep_intermediates`` is true, to keep everything
-    for debugging. Never fails the task: a file that cannot be removed is left in place.
+    for debugging. Never fails the task: any error is logged and pruning stops; if the
+    links could not all be read, nothing is removed.
 
     Returns:
         Bytes freed.
     """
-    keep_value = config_value(config, "general.keep_intermediates", False)
-    if keep_value is True or str(keep_value).strip().lower() in ("true", "1", "yes"):
+    log = logging.getLogger(__name__)
+    try:
+        keep_value = config_value(config, "general.keep_intermediates", False)
+        if keep_value is True or str(keep_value).strip().lower() in ("true", "1", "yes"):
+            return 0
+        freed = _prune_scratch(Path(task_dir), scratch_dir, patterns)
+    except Exception as exc:  # the step's outputs already exist: never fail it here
+        log.warning("Pruning intermediates in %s stopped: %s", scratch_dir, exc)
         return 0
+    if freed:
+        log.info(
+            "Removed %.1f MB of intermediates from %s (keep them with general.keep_intermediates: true)",
+            freed / 1024**2, scratch_dir,
+        )
+    return freed
 
+
+def _prune_scratch(task_dir: Path, scratch_dir: Union[str, Path], patterns: List[str]) -> int:
+    """The work of :func:`prune_task_scratch`; may raise."""
     task = Path(os.path.abspath(task_dir))
     scratch = Path(os.path.abspath(task / scratch_dir))
     if not scratch.is_dir() or scratch.is_symlink():
         return 0
 
-    # Everything an output (or any other link outside scratch) leads to.
+    # Everything an output (or any other link outside scratch) leads to. An error
+    # here (other than on one hop's type) propagates: without the full kept set,
+    # nothing is safe to remove.
     kept_files = set()
     kept_dirs = set()
-    for root, dirs, files in os.walk(task):
+
+    def _walk_error(exc: OSError) -> None:
+        raise exc
+
+    for root, dirs, files in os.walk(task, onerror=_walk_error):
         root_path = Path(root)
         if root_path == scratch:
             dirs[:] = []
@@ -192,7 +259,12 @@ def prune_task_scratch(
             if not entry.is_symlink():
                 continue
             for hop in _link_chain_targets(entry):
-                (kept_dirs if hop.is_dir() else kept_files).add(Path(os.path.abspath(hop)))
+                hop = Path(os.path.abspath(hop))
+                try:
+                    is_dir = hop.is_dir()
+                except OSError:  # e.g. an unreadable folder on the way to a staged input
+                    is_dir = False
+                (kept_dirs if is_dir else kept_files).add(hop)
         # os.walk does not descend into symlinked dirs; their targets were recorded above.
 
     def is_kept(path: Path) -> bool:
@@ -205,10 +277,7 @@ def prune_task_scratch(
     def inside_scratch(path: Path) -> bool:
         # Lexically under scratch AND physically there: a glob through a symlinked
         # folder must not reach files outside this task.
-        if scratch not in path.parents:
-            return False
-        real_parent = os.path.realpath(path.parent)
-        return real_parent == real_scratch or real_parent.startswith(real_scratch + os.sep)
+        return scratch in path.parents and _inside(path.parent, real_scratch)
 
     freed = 0
     for pattern in patterns:
@@ -239,11 +308,6 @@ def prune_task_scratch(
             root_path.rmdir()
         except OSError:
             pass
-    if freed:
-        logging.getLogger(__name__).info(
-            "Removed %.1f MB of intermediates from %s (keep them with general.keep_intermediates: true)",
-            freed / 1024**2, scratch_dir,
-        )
     return freed
 
 

@@ -13,7 +13,11 @@ from pathlib import Path
 import pytest
 
 from nhp_mri_prep.config.config_validation import validate_config
-from nhp_mri_prep.utils.nextflow import create_output_link, prune_task_scratch
+from nhp_mri_prep.utils.nextflow import (
+    create_output_link,
+    move_into_task_output,
+    prune_task_scratch,
+)
 
 REPO = Path(__file__).resolve().parent.parent
 CONFIG_TEXT = (REPO / "nextflow.config").read_text()
@@ -111,6 +115,83 @@ def test_missing_or_linked_scratch_dir_is_a_no_op(tmp_path, monkeypatch):
     os.symlink(elsewhere, tmp_path / "work", target_is_directory=True)
     assert prune_task_scratch({}, ["*"]) == 0
     assert (elsewhere / "a.nii.gz").is_file()
+
+
+def test_pruning_never_fails_the_task(task, monkeypatch, tmp_path_factory):
+    """An unreadable hop is kept, not fatal; any other error stops pruning quietly."""
+    # A staged input whose upstream target sits behind an unreadable folder.
+    unreadable = tmp_path_factory.mktemp("upstream") / "locked" / "input.nii.gz"
+    os.symlink(unreadable, task / "staged_input.nii.gz")
+    real_is_dir = Path.is_dir
+
+    def flaky_is_dir(self):
+        if self == unreadable:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_is_dir(self)
+
+    monkeypatch.setattr(Path, "is_dir", flaky_is_dir)
+    assert prune_task_scratch({}, ["*.nii.gz", "template_prior"]) == 7000
+    assert (task / "sub-01_desc-brain_T1w.nii.gz").read_bytes() == _payload(100)
+
+    monkeypatch.setattr(
+        "nhp_mri_prep.utils.nextflow._prune_scratch",
+        lambda *a, **k: (_ for _ in ()).throw(OSError("boom")),
+    )
+    assert prune_task_scratch({}, ["*"]) == 0
+
+
+def test_unreadable_task_subdir_prunes_nothing(task):
+    """If a link could hide in a folder we cannot read, nothing is safe to remove."""
+    locked = task / "locked"
+    locked.mkdir()
+    os.symlink("../work/input_n4_prepared.nii.gz", locked / "out.nii.gz")
+    locked.chmod(0)
+    try:
+        if os.access(locked, os.R_OK):
+            pytest.skip("running as root: permissions are not enforced")
+        assert prune_task_scratch({}, ["*_bias_field.nii.gz", "input_n4_prepared.nii.gz"]) == 0
+        assert (task / "work" / "input_n4_prepared.nii.gz").exists()
+        assert (task / "work" / "brain_bias_field.nii.gz").exists()
+    finally:
+        locked.chmod(0o755)
+
+
+def test_move_into_task_output_moves_and_replaces(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    src = _write(tmp_path / "work" / "fastsurfer" / "sub-01" / "surf" / "lh.white").parent.parent
+    stale = _write(tmp_path / "fastsurfer" / "sub-01" / "old.txt")
+    dest = move_into_task_output(Path("work/fastsurfer/sub-01"), Path("fastsurfer/sub-01"))
+    assert dest == Path("fastsurfer/sub-01")
+    assert (tmp_path / "fastsurfer" / "sub-01" / "surf" / "lh.white").is_file()
+    assert not stale.exists()  # replaced, not merged
+    assert not (tmp_path / "fastsurfer" / "sub-01" / "sub-01").exists()  # not nested
+    assert not src.exists()
+    # Moving onto itself is a no-op.
+    assert move_into_task_output(dest, dest) == dest
+    assert (tmp_path / "fastsurfer" / "sub-01" / "surf" / "lh.white").is_file()
+
+
+def test_move_into_task_output_refuses_what_the_task_does_not_own(tmp_path_factory, monkeypatch):
+    """A staged input resolves into an upstream task or the BIDS dataset: never move it."""
+    task = tmp_path_factory.mktemp("task")
+    upstream = tmp_path_factory.mktemp("upstream")
+    monkeypatch.chdir(task)
+    upstream_dir = _write(upstream / "sub-01" / "mri" / "T1.mgz").parent.parent
+    upstream_file = _write(upstream / "sub-01_T1w.nii.gz")
+    os.symlink(upstream_dir, task / "staged_dir", target_is_directory=True)
+    os.symlink(upstream_file, task / "staged_T1w.nii.gz")
+    for src in (task / "staged_dir", task / "staged_T1w.nii.gz", upstream_dir, task / "missing", task):
+        with pytest.raises(ValueError):
+            move_into_task_output(src, Path("fastsurfer/sub-01"))
+    assert (upstream_dir / "mri" / "T1.mgz").is_file()
+    assert upstream_file.is_file()
+    assert not (task / "fastsurfer" / "sub-01").exists()
+
+
+def test_surface_processes_move_with_the_helper():
+    text = (REPO / "modules" / "anatomical.nf").read_text()
+    assert text.count("move_into_task_output(") == 4  # the 4 surface reconstructions
+    assert "shutil.move(" not in text
 
 
 def test_keep_intermediates_validates():

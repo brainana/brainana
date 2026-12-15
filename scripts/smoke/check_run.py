@@ -8,7 +8,9 @@ refuses its arguments. This script reads what the run was asked to do (the
 discovery output ``anatomical_jobs.json`` / ``functional_jobs.json``) and checks
 what it published. It needs no earlier run to compare against:
 
-1. integrity   run status, failed/retried tasks (with the tail of .command.err)
+1. integrity   run status, failed/retried tasks (with the tail of .command.err);
+               nothing wrote through a staged input (no task file changed after
+               its task finished; the input dataset unchanged during the run)
 2. contract    every job's key outputs exist; no unexpected subjects; names valid
 3. sanity      every NIfTI loads, is finite and not constant; masks are binary;
                qform == sform; template-space anat is on the template grid;
@@ -34,7 +36,9 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import re
+import stat
 import sys
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
@@ -309,6 +313,110 @@ def check_integrity(run: Run, rep: Report) -> None:
         rep.add(S, "failed tasks", PASS, detail=f"{len(by_name)} tasks, none failed on their last attempt")
     for name in retried:
         rep.add(S, "retried task", WARN, subject=_tag(name), detail=f"{name}: {len(by_name[name])} attempts, last COMPLETED")
+    check_staged_writes(run, rep, rows)
+
+
+# Seconds of slack for filesystem timestamp granularity.
+MTIME_SLACK = 1.0
+
+
+def _task_dirs(run: Run, rows: list[dict]) -> dict[Path, str]:
+    """Finished task dirs of this run (from the trace), mapped to their task names."""
+    dirs: dict[Path, str] = {}
+    for r in rows:
+        if "/" not in r.get("hash", ""):
+            continue
+        prefix, rest = r["hash"].split("/")
+        for d in (run.work_dir / prefix).glob(f"{rest}*"):
+            if (d / ".exitcode").is_file():
+                dirs[d] = r["name"]
+    return dirs
+
+
+def _late_files(root: Path, since: float) -> list[Path]:
+    """Regular files under ``root`` modified after ``since`` (links are not followed)."""
+    late = []
+    for r, _, files in os.walk(root):
+        for f in files:
+            p = Path(r) / f
+            try:
+                st = p.lstat()
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode) and st.st_mtime > since + MTIME_SLACK:
+                late.append(p)
+    return late
+
+
+def _linkers(task_dirs: dict[Path, str], targets: set[Path]) -> dict[Path, set[str]]:
+    """For each target file, the tasks holding a link that leads to it."""
+    found: dict[Path, set[str]] = defaultdict(set)
+    for d, name in task_dirs.items():
+        for r, dirs, files in os.walk(d):
+            for f in dirs + files:
+                p = Path(r) / f
+                if p.is_symlink():
+                    real = Path(os.path.realpath(p))
+                    if real in targets:
+                        found[real].add(name)
+    return found
+
+
+def check_staged_writes(run: Run, rep: Report, rows: list[dict]) -> None:
+    """Nothing wrote through a staged input: into an earlier task, or into the BIDS input.
+
+    Under symlink staging a task's inputs are links to upstream task files (or to the
+    BIDS dataset), so a step that writes onto an input changes someone else's file.
+    Each task's files must be older than its own ``.exitcode``, and no input file may
+    be newer than the run's first task.
+    """
+    S = "integrity"
+    if not run.work_dir or not run.work_dir.is_dir():
+        rep.add(S, "staged writes", WARN, detail="work dir not available: writes through staged inputs not checked")
+        return
+    task_dirs = _task_dirs(run, rows)
+    if not task_dirs:
+        rep.add(S, "staged writes", WARN, detail=f"no finished task dirs of this run under {run.work_dir}")
+        return
+    late: dict[Path, str] = {}
+    for d, name in task_dirs.items():
+        for p in _late_files(d, (d / ".exitcode").stat().st_mtime):
+            late[Path(os.path.realpath(p))] = name
+    if late:
+        writers = _linkers(task_dirs, set(late))
+        for p, owner in sorted(late.items()):
+            via = ", ".join(sorted(writers.get(p, ()))) or "unknown"
+            rep.add(S, "write into finished task", FAIL, subject=_tag(owner),
+                    detail=f"{p} (owned by {owner}) changed after the task finished; linked from: {via}")
+    else:
+        rep.add(S, "staged writes", PASS, detail=f"{len(task_dirs)} tasks: no file changed after its task finished")
+
+    root = _input_root(run)
+    if root is None:
+        rep.add(S, "input dataset unchanged", WARN, detail="input dataset not found (pass --bids-dir)")
+        return
+    starts = [(d / ".command.sh").stat().st_mtime for d in task_dirs if (d / ".command.sh").is_file()]
+    if not starts:
+        return
+    changed = _late_files(root, min(starts))
+    if changed:
+        shown = ", ".join(str(p.relative_to(root)) for p in sorted(changed)[:10])
+        rep.add(S, "input dataset unchanged", FAIL,
+                detail=f"{len(changed)} file(s) in {root} changed during or after the run: {shown}")
+    else:
+        rep.add(S, "input dataset unchanged", PASS, detail=f"no file in {root} changed since the run started")
+
+
+def _input_root(run: Run) -> Optional[Path]:
+    """The BIDS dataset the run read: ``--bids-dir``, else the root of the job inputs."""
+    if run.bids_dir and run.bids_dir.is_dir():
+        return run.bids_dir
+    for job in run.anat_jobs + run.func_jobs:
+        for p in run._job_paths(job):
+            m = re.match(r"(.*?)/sub-[^/]+/", p)
+            if m and Path(m.group(1)).is_dir():
+                return Path(m.group(1))
+    return None
 
 
 def _tag(task_name: str) -> str:

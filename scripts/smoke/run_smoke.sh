@@ -31,7 +31,11 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+# The environment wins over local.env: keep what is already set, source, restore.
+_from_env=$(declare -p BRAINANA_SMOKE_SRC BRAINANA_SMOKE_BIDS BRAINANA_SMOKE_OUT ENABLE_GPU \
+    BRAINANA_IMAGE BRAINANA_FS_LICENSE NXF_MAX_CPUS NXF_MAX_MEMORY 2>/dev/null)
 [ -f "$SCRIPT_DIR/local.env" ] && source "$SCRIPT_DIR/local.env"
+eval "$_from_env"
 
 tier=${1:-}
 shift || true
