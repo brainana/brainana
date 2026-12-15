@@ -57,19 +57,19 @@ v3.0.0's: since 3.1.0 s11 makes the spherical map with FreeSurfer `mris_sphere -
 ```
  ANAT_REGISTRATION (earlier step)
    skull-stripped T1w ─► NMT2Sym (FireANTs SyN by default)
-   forward transform from-T1w_to-<output space> ─────────────────┐
+   forward transform from-T1w_to-<output space> -─────────────────┐
         │                                                         │
         ▼                                                         │
- ANAT_SURFACE_RECONSTRUCTION ─ anat_surface_reconstruction()       │
+ ANAT_SURFACE_RECONSTRUCTION ─ anat_surface_reconstruction()      │
  ┌─────────────────────────────────────────────────────────────┐  │
- │ ★ surface_prior_transform()                                  │◄─┘
- │    name has "_to-NMT2Sym_" and is non-empty ─► reuse it      │
- │    otherwise (other output space, registration off,          │
- │    longitudinal base, missing) ─► ants_register(skull-       │
- │    stripped T1w → tpl-NMT2Sym_res-05_T1w_brain), same        │
- │    registration settings                                     │
- │ postprocess_for_freesurfer ─► orig.mgz (LIA, T1w world)       │
- │ volume stages s00–s07b (unchanged)                            │
+ │ ★ surface_prior_transform()                                 │◄─┘
+ │    name has "_to-NMT2Sym_" and is non-empty ─► reuse it     │
+ │    otherwise (other output space, registration off,         │
+ │    longitudinal base, missing) ─► ants_register(skull-      │
+ │    stripped T1w → tpl-NMT2Sym_res-05_T1w_brain), same       │
+ │    registration settings                                    │
+ │ postprocess_for_freesurfer ─► orig.mgz (LIA, T1w world)     │
+ │ volume stages s00–s07b (unchanged)                          │
  └─────────────────────────────────────────────────────────────┘
         │  per hemisphere
         ▼
@@ -129,20 +129,27 @@ The prior is always NMT2Sym, whatever `template.output_space` is: surface recons
 in the subject's space, and only the mesh and its held label come from the template.
 
 - **Reuse** when the anatomical registration's forward transform targets NMT2Sym (the name
-  carries `_to-NMT2Sym_`; any resolution). This is the transform the study used.
+  carries `_to-NMT2Sym_`; any resolution) and `anat2template_xfm_type` is `syn`. This is the
+  transform the study used.
 - **Register** otherwise: the skull-stripped T1w (T1w × brain mask) to
-  `tpl-NMT2Sym_res-05_T1w_brain`, with `ants_register` and the run's `registration` settings
-  (`anat2template_xfm_type`, `enable_fireants`, `fireants_allow_cpu`). This covers other output
-  spaces, `registration.enabled: false` (the passthrough names its identity transform
-  `_to-<output space>_`, so reuse also requires `registration.enabled`), and the
-  longitudinal base, which is built by `reconstruct_base()` without a transform. On CPU it
-  took about a minute (032116) and placed V1 within a median 0.10–0.17 mm of the reused one.
+  `tpl-NMT2Sym_res-05_T1w_brain`, with `ants_register`, always SyN (`SURFACE_PRIOR_XFM_TYPE`),
+  and the run's `enable_fireants` / `fireants_allow_cpu`. This covers other output
+  spaces, a linear-only anatomical registration (below), `registration.enabled: false` (the
+  passthrough names its identity transform `_to-<output space>_`, so reuse also requires
+  `registration.enabled`), and the longitudinal base, which is built by `reconstruct_base()`
+  without a transform. On CPU it took about a minute (032116) and placed V1 within a median
+  0.10–0.17 mm of the reused one. The surface task is a CPU task, so FireANTs runs on CPU here
+  (`fireants_allow_cpu`).
 - **Rejected:** reusing the segmentation template-prior registration
   (`segmentation_prior.register_template_prior`), which is computed for every subject anyway.
   It registers the head, on the unstripped image, earlier in the pipeline; its accuracy at the
   occipital pole was never measured, and the whole approach depends on it.
-- An affine-only transform (`anat2template_xfm_type` other than `syn`) is reused but logged
-  as a warning: V1 is placed less accurately without SyN.
+- **Linear-only registrations are never reused.** With `anat2template_xfm_type` `translation`,
+  `rigid` or `affine`, the prior registers its own SyN. V1 is held at the warped template, so
+  a linear warp would put it directly where the template's V1 lands, not where the
+  subject's is. Up to 4.0.0 it was reused with a warning. Failing the config was also
+  rejected: a linear output-space registration is a legitimate choice and should not cost
+  the template surfaces.
 - **Placement first.** Reuse also requires the subject to be in NMT2Sym world already
   (identity frame, see `cnn_segmentation_design.md` 3.7). Otherwise the T1w brain is placed
   there by its header (bundled rigid for MEBRAINS/D99/Yerkes19, runtime FLIRT/SimpleITK rigid
@@ -290,6 +297,99 @@ The template-repo scripts and the comparison of candidates live outside brainana
 `macaque/NMT_surf_recon/6_make_sphere.py`, `7_sphere_qc.py`, and the page
 `prep_test/brainana_test/preproc/sphere_fix/index.html`.
 
+### 3.8 Surface correspondence (subject vertex ↔ template vertex)
+
+How a subject's surface data gets into template space, and how the two surface paths differ
+here. Background for anyone resampling brainana surfaces or adding surface registration (§9).
+
+**Why on the surface, not in 3D.** The two banks of a sulcus are ~1 mm apart in 3D but far apart
+along the sheet. A volume warp that is 1 mm off can carry a value across the sulcus. A surface
+correspondence measures distance along the sheet, so the banks stay apart.
+
+**Why the sphere.** With the medial wall closed, a hemisphere's white surface is a closed genus-0
+mesh (V − E + F = 2), so it maps one-to-one onto the unit sphere S². Registration is then a smooth
+one-to-one φ: S² → S² minimising
+
+  E(φ) = Σ_k ∫ w_k (F_k^subj(φ(x)) − F_k^tpl(x))² dA + λ R(φ)
+
+- The features F_k are folding: `sulc` (coarse), then curvature (fine), fitted coarse to fine.
+- `mris_register` sets w_k = 1/σ²_k from a folding atlas (`?h.folding.atlas.tif`: per-feature
+  mean and variance across subjects).
+- R penalises stretch, shear and folding: metric-distortion and area terms in FreeSurfer, a
+  strain energy in MSM.
+
+Both R and the resampling weights are computed on the sphere. So the sphere must represent
+cortical area faithfully (§3.7): where it squeezes the cortex, a step on the sphere is a larger
+step on the cortex, and the regulariser is too loose there. The old spectral sphere distorted
+human_mac 4.2 MSM this way.
+
+**The icosahedral mesh.** Start from the icosahedron (12 vertices, 20 faces), split every triangle
+into 4 at its edge midpoints, and project onto the sphere. Order n has V = 10·4ⁿ + 2,
+F = 20·4ⁿ, E = 30·4ⁿ:
+
+| Order | Vertices | Used as |
+|---|---|---|
+| ico5 | 10,242 | |
+| ico6 | 40,962 | the NMT2Sym template mesh |
+| ico7 | 163,842 | fsaverage |
+
+- **Nearly uniform:** 12 vertices of degree 5, all others degree 6, small spread in triangle
+  area. No part of the sphere is over- or under-sampled.
+- **Nested:** every ico(n) vertex is an ico(n+1) vertex. That gives free downsampling and the
+  coarse-to-fine control grids MSM uses.
+- **A shared index:** once every subject is on ico6, vertex k is the same place in every animal.
+  Group data is a (subjects × 40962) matrix.
+- **No parameters:** the template sphere is rebuilt from the connectivity alone (§3.7). It is
+  area-faithful to the icosahedron, which is not the same as area-faithful to any one brain.
+
+**Template path (template_init): correspondence by construction.** The subject's white surface
+is P(W(T)):
+- T is the template white surface;
+- W is the volume warp (§3.1);
+- P is `mris_place_surface`, which moves vertices but never renumbers them.
+
+So subject vertex k matches template vertex k, and the registered sphere is simply the
+template's `?h.sphere` (the identity). The registration happened in 3D, through W. The same
+holds for the pial surface (same indices) and for longitudinal timepoints (seeded from the base,
+§3.6). Data reaches template space with no resampling. The correspondence can still be wrong in
+three ways:
+1. **Residual error of W:** a median 0.25–0.5 mm (§1).
+2. **Sideways drift during P.** Vertices move mostly along their normals, but smoothing and the
+   spring terms let them slide along the sheet. This has not been measured. There is none in V1
+   beyond the `--nsmooth 3` smoothing, because V1 is held (§3.4).
+3. **Folds the warp cannot create.** A smooth W keeps the template's fold layout. Where the
+   animal's folds differ (the seam, §7), vertex k sits where the template expects that spot to be.
+
+The subject's `?h.sphere` is the template's sphere, not a spherical map of the subject's own
+surface: against the subject's midthickness it measures −0.95…+0.75 (§3.7). That does not matter
+for reading data by index. It matters slightly for any tool that registers this sphere again,
+whose area term then uses the template's area, not the subject's.
+
+**Tessellation path: correspondence must be computed.** The mesh comes from the segmentation
+(51–66k irregular vertices, numbering unrelated to the template). Three steps take it to ico6:
+1. The subject's own sphere (`mris_sphere`, §3.7).
+2. A rigid rotation (s17 `compute_sphere_rotation`), then a nonlinear φ on folding features →
+   `?h.sphere.reg`.
+3. Resampling: each ico6 vertex takes barycentric weights from the `sphere.reg` triangle that
+   contains it (`mri_surf2surf`, or `msmresample`). For area-like data, area-corrected weights
+   are needed.
+
+Today step 2 does not run: s17 is off by default, and `mris_register` needs a folding atlas that
+is not shipped (§7). **A tessellated subject therefore has no template correspondence at all.**
+
+| | Template path | Tessellation path |
+|---|---|---|
+| Correspondence comes from | the 3D volume warp (intensity) | folding matched on the sphere |
+| Where folds are unusual | follows the template | follows the subject's folds; can mismatch a missing or split sulcus |
+| Resampling blur | none (identity) | one barycentric resample |
+| Individual V1 shape | suppressed (held, §7) | kept |
+| Needs | a good SyN (§3.1) | an area-faithful sphere + a folding target (atlas or MSM) |
+
+**Mixing the two in one cohort.** Subjects that fall back to tessellation (§3.1) are put into
+correspondence by a different method from the rest. That is a systematic difference that can
+look like a group effect. If a study keeps fallback subjects, put everyone into correspondence
+by the same method (§9).
+
 ## 4. Provenance
 
 | File | Meaning |
@@ -326,7 +426,8 @@ applied after `template_xfm` when the T1w was placed in NMT2Sym world first, §3
 `processing.final_sphere` (`fs` | `spectral`, tessellation path only, §3.7).
 
 Constants, deliberately not exposed: the template (`SURFACE_PRIOR_TEMPLATE = "NMT2Sym"`,
-`SURFACE_PRIOR_TEMPLATE_SPEC = "NMT2Sym:res-05"` in `steps/anatomical.py`), s13's
+`SURFACE_PRIOR_TEMPLATE_SPEC = "NMT2Sym:res-05"` in `steps/anatomical.py`), its transform type
+(`SURFACE_PRIOR_XFM_TYPE = "syn"`, §3.1), s13's
 `--nsmooth 3 --max-cbv-dist 5` (unchanged from v3.0.0).
 
 Cost: s12b replaces s08–s12 (no tessellation, sphere or topology fix to compute); not timed
@@ -410,8 +511,8 @@ image it labels).
   registration. Analyses of V1 thickness differences between animals should know this.
 - **Mesh resolution.** ico6, 40962 vertices per hemisphere; tessellated meshes had 51–66k at
   0.5 mm. Enough for the placement, coarser for high-resolution (e.g. 0.27 mm) data.
-- **Registration quality is inherited.** A failed or affine-only registration misplaces V1
-  directly. Gross failures fall back to tessellation before surface reconstruction starts (§3.1): below
+- **Registration quality is inherited.** A failed or locally poor registration misplaces V1
+  directly (a linear-only one is never used, §3.1). Gross failures fall back to tessellation before surface reconstruction starts (§3.1): below
   `TEMPLATE_SURFACE_MIN_IN_MASK = 0.80` of the warped template white vertices inside the brain
   mask (`steps/anatomical.py`). Between 0.80 and 0.95, s12b runs but measures the share again
   inside `mask.mgz` (`fraction_in_mask`; a fitted white surface is at 1.0 on every old-devtest
@@ -421,7 +522,8 @@ image it labels).
   pole) but keeps the surface inside the mask; the 0.80 cut was set from one start 25 mm off.
 - **Surface registration (s17) with the shipped template** would need
   `atlas/?h.folding.atlas.tif`, which is not shipped. s17 is off by default; before this
-  change `registration_template` pointed to a directory that did not exist at all.
+  change `registration_template` pointed to a directory that did not exist at all. So
+  tessellated subjects have no template correspondence (§3.8); MSM is being evaluated (§9).
 
 ## 8. What was tried and removed
 
@@ -441,3 +543,70 @@ image it labels).
   box around V1 before warping; RWN raised the white-matter agreement at the pole (0.94–0.98
   → 0.98–1.00) but did not change the seam. Lost (CN 4, tie 2, RN/RWN 0).
 - **Tessellation without the V1 fill (AN).** Never picked.
+
+## 9. MSM: evaluation and plan
+
+Status: under evaluation; nothing is in the pipeline. MSM is FSL `msm` / `msmresample`, already
+in FSL. Whether the docker image (FSL 6.0.5.1, `data/src/doc` pruned) keeps `msm` has not been
+checked.
+
+**Template path: no MSM by default.** Correspondence already exists (§3.8) and agrees with the
+volume warp. MSM would add:
+- one resampling (blur);
+- minutes to tens of minutes of CPU per hemisphere (human_mac's cross-species pair took 29 min,
+  10.7 GB, a heavier setup);
+- a runtime FSL dependency;
+- a fight with the V1 hold.
+
+Revisit only if Phase 0b shows a residual fold misalignment that matters.
+
+**Tessellation path: MSM is the candidate replacement for s17.** It is the only way to put
+tessellated subjects (fallback or `template_surface.enabled: false`) on ico6. It also needs no
+folding atlas: the target is a `sulc` map on the template sphere. Worth building only if
+tess+MSM lands close to the template-path correspondence for the same subject (Phase 0c).
+Otherwise mixing the two paths in one cohort is unsafe whichever is used.
+
+**Phases**, each gated on a user ruling. Work lives in `preproc/msm_eval/`.
+
+| Phase | What | Gate |
+|---|---|---|
+| 0a | MSM target: group-mean `sulc` on ico6 over PRIME-DE v3.1.0 template-path subjects (same index, so no registration needed); medial-wall mask; the template's own `sulc` as a second candidate | — |
+| 0b | `dataset_surf` template-path subjects: sulc-driven MSM from the identity. Displacement in mm (cortex / V1 / pole), sulc correlation to the target and across-subject sulc SD, before vs after | G1: is a refinement worth it? |
+| 0c | Same subjects tessellated (`mris_sphere` sphere) + MSM to the same target. Per-vertex 3D distance between the two correspondences | G2: build MSM into s17? |
+| 1 | (G2) s17 on MSM: a `wrappers/msm.py`; ship `?h.sulc` + cortex mask in `template_zoo/fastsurfer/sub-NMT2Sym/`; `?h.sphere.reg` (identity on template meshes); `msm` in docker | — |
+| 2 | (G1) optional template-path refinement, off by default | — |
+
+**Phase 0a** (PRIME-DE v3.1.0, 2026-12-14): the target is the group-mean z-scored `sulc` of 172
+template-path subjects (9 excluded: badQC, or not on the template mesh). The cortex mask is
+vertices labelled cortex in ≥ 90% of subjects (37.8k per hemisphere). Each subject's `sulc` vs
+the mean of the others: r = 0.99 median (p5 0.95). The template's own `sulc` (default
+`mris_inflate` of its white) correlates only 0.80 with the group mean; it is not used.
+
+**This is circular.** A template-path subject's folds are the warped template, so agreement in
+`sulc` is largely built in. A sulc-driven MSM can only chase a residual that is small by
+construction. Its displacement is a lower bound on the template path's correspondence error,
+not a check that it is right.
+
+**Phase 0b** (same date): MSM_HOCR (`~/.local/bin/msm_hocr`) with FSL
+`MSMSulcStrainFinalconf` minus its AFFINE level, starting from the identity, cortex-weighted.
+"Move" is the 3D distance, on the subject's midthickness, between the point matched to each
+template vertex before and after MSM.
+
+| subject | hemi | move median / p95 (mm) | V1 median | cortex > 1 mm | sulc r before → after |
+|---|---|---|---|---|---|
+| 032125 (normal) | lh / rh | 0.29 / 0.85, 0.31 / 0.83 | 0.28, 0.38 | 2.7%, 2.1% | 0.956 → 0.962, 0.955 → 0.961 |
+| 032120 (normal) | lh / rh | 0.23 / 0.67, 0.25 / 0.73 | 0.22, 0.31 | 0.8%, 1.5% | 0.992 → 0.994, 0.992 → 0.994 |
+| 032116 (hard) | lh / rh | 0.30 / 0.90, 0.29 / 1.06 | 0.21, 0.26 | 3.4%, 6.2% | 0.990 → 0.993, 0.991 → 0.993 |
+| 032121 (hard) | lh / rh | 0.25 / 0.75, 0.20 / 0.63 | 0.27, 0.28 | 1.4%, 0.5% | 0.991 → 0.994, 0.994 → 0.995 |
+
+- **Size:** the moves are about the size of the SyN residual (§1, 0.25–0.5 mm) and below the
+  run-to-run placement variation (0.6 mm p90, §3.4). The sulc fit gains 0.002–0.006.
+- **Largest:** 032116-rh, the hemisphere where placement added the most damage (§1).
+- **V1:** MSM moves the V1 correspondence about 0.2–0.4 mm. Nothing in V1 calls for this; the
+  regulariser spreads moves from the surrounding cortex into V1.
+- **Safety:** spheres stay at radius 100, with 0 folded triangles.
+- **Cost:** 15–16 min per hemisphere, single-threaded despite `numthreads=4`, 450 MB peak.
+  That is about 31 min per subject, compared with 8–18 min for the whole surface task.
+
+Gate G1: open. Scripts and outputs are in `preproc/msm_eval/` (`scripts/0a_target.py`,
+`scripts/0b_msm_template_path.py`).
