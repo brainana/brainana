@@ -278,8 +278,11 @@ Starting surface: the NMT2Sym template
    to the image, except in V1, where the white surface stays at the
    template: V1 has too little gray/white contrast on T1w images to place it
    reliably. The pial surface is fitted everywhere. Every subject shares the
-   template's mesh and vertex numbering. If the template cannot be aligned
-   to the subject, that subject is tessellated instead.
+   template's mesh and vertex numbering. The template is always aligned to
+   the subject with SyN. If ``registration.anat2template_xfm_type`` is
+   ``rigid`` or ``affine``, a separate SyN registration runs for this step.
+   If the template cannot be aligned to the subject, that subject is
+   tessellated instead.
    ``scripts/?h.template_init.json`` and ``label/?h.template.V1.label``
    record what was used and held.
 

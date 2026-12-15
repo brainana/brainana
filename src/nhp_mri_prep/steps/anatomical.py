@@ -1219,6 +1219,9 @@ def anat_t2w_to_t1w_registration(input: StepInput, t1w_reference: Path) -> StepO
 # frozen label come from the template (template_zoo/fastsurfer/sub-NMT2Sym).
 SURFACE_PRIOR_TEMPLATE = "NMT2Sym"
 SURFACE_PRIOR_TEMPLATE_SPEC = "NMT2Sym:res-05"
+# V1 is held at the warped template, so the prior always needs a nonlinear warp: a
+# rigid/affine anatomical registration is not reused, and the prior registers with SyN.
+SURFACE_PRIOR_XFM_TYPE = "syn"
 # Below this share of warped template white-surface vertices inside the brain mask
 # the template surface is not used and the run tessellates instead. A correct
 # registration puts 99.95-99.98% inside (devtest); one that started 25 mm off put
@@ -1246,11 +1249,12 @@ def surface_prior_transform(
 ) -> SurfacePriorTransform:
     """The subject-to-NMT2Sym image transform the template surface prior is warped with.
 
-    Reuses the run's own anatomical registration when it targeted NMT2Sym and
-    the subject was conformed to NMT2Sym world (the default). Otherwise
-    registers the skull-stripped T1w to the NMT2Sym brain here, with the same
-    function and settings as the anatomical registration step, so the prior
-    does not depend on the chosen output space.
+    Reuses the run's own anatomical registration when it targeted NMT2Sym with
+    SyN and the subject was conformed to NMT2Sym world (the default). Otherwise
+    registers the skull-stripped T1w to the NMT2Sym brain here, always with SyN
+    (``SURFACE_PRIOR_XFM_TYPE``) and otherwise the run's registration settings,
+    so the prior depends on neither the output space nor
+    ``anat2template_xfm_type``.
 
     FireANTs needs that pair roughly aligned first. When the subject is not in
     NMT2Sym world (another output template, a custom template, conform off),
@@ -1279,21 +1283,23 @@ def surface_prior_transform(
         and template_xfm.exists()
         and template_xfm.stat().st_size > 0
     ):
-        if f"_to-{SURFACE_PRIOR_TEMPLATE}_" in template_xfm.name:
-            if xfm_type != "syn":
-                logger.warning(
-                    "Step: template surface prior reuses a %s-only registration "
-                    "(%s); V1 is placed less accurately than with anat2template_xfm_type: syn",
-                    xfm_type,
-                    template_xfm.name,
-                )
+        if f"_to-{SURFACE_PRIOR_TEMPLATE}_" not in template_xfm.name:
+            logger.info(
+                "Step: anatomical registration targets another space (%s); registering "
+                "to %s with SyN for the template surface prior",
+                template_xfm.name,
+                SURFACE_PRIOR_TEMPLATE,
+            )
+        elif xfm_type != SURFACE_PRIOR_XFM_TYPE:
+            logger.info(
+                "Step: anatomical registration is %s-only (%s); registering to %s with "
+                "SyN for the template surface prior",
+                xfm_type,
+                template_xfm.name,
+                SURFACE_PRIOR_TEMPLATE,
+            )
+        else:
             return SurfacePriorTransform(template_xfm, "reused")
-        logger.info(
-            "Step: anatomical registration targets another space (%s); registering "
-            "to %s for the template surface prior",
-            template_xfm.name,
-            SURFACE_PRIOR_TEMPLATE,
-        )
 
     moving = reframe(brain_file, frame, work_dir / "surface_prior_moving_brain_in_nmt2sym_world.nii.gz")
     result = ants_register(
@@ -1303,7 +1309,7 @@ def surface_prior_transform(
         output_prefix="surface_prior_to_NMT2Sym",
         config=input.config,
         logger=logger,
-        xfm_type=xfm_type,
+        xfm_type=SURFACE_PRIOR_XFM_TYPE,
         compute_inverse=False,
         enable_fireants=reg_config.get("enable_fireants", True),
         fireants_allow_cpu=reg_config.get("fireants_allow_cpu", True),

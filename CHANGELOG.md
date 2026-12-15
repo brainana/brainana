@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The work directory is about half the size.** Task inputs are now linked rather than copied wherever the work directory supports symlinks; elsewhere they are copied as before. Set `BRAINANA_STAGE_IN_MODE=copy` (or `symlink`) to choose. The run log shows which mode is in use.
 - **Large intermediates (warps, bias fields, N4 images) are deleted from the work directory** once each step's outputs exist. Set `general.keep_intermediates: true` to keep them for debugging. Outputs and `-resume` are not affected.
+- **The template starting surface is always aligned with SyN.** With `registration.anat2template_xfm_type` set to `rigid` or `affine`, surface reconstruction now runs its own SyN registration to NMT2Sym (about a minute with FireANTs on CPU) instead of reusing the linear one.
 
 ### Fixed
 

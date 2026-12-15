@@ -1,8 +1,9 @@
 """anat.surface_reconstruction.template_surface: config, V1-fill resolution, transform choice.
 
 The template surface prior needs a subject-to-NMT2Sym transform. It must reuse the
-anatomical registration when that targeted NMT2Sym, and register on its own
-otherwise, so that the prior does not depend on template.output_space.
+anatomical registration when that targeted NMT2Sym with SyN, and register on its own
+(always with SyN) otherwise, so that the prior depends on neither template.output_space
+nor registration.anat2template_xfm_type.
 """
 
 from pathlib import Path
@@ -121,7 +122,27 @@ def test_registers_to_nmt2sym_otherwise(step_input, tmp_path, fake_register, nam
     assert source == "registered" and got.exists()
     (call,) = fake_register
     assert call["fixedf"].endswith("tpl-NMT2Sym_res-05_T1w_brain.nii.gz")
-    assert call["xfm_type"] == "syn"  # registration.anat2template_xfm_type default
+    assert call["xfm_type"] == "syn"  # always SyN for the prior
+
+
+@pytest.mark.parametrize("xfm_type", ["translation", "rigid", "affine"])
+@pytest.mark.parametrize("name", ["sub-01_from-T1w_to-NMT2Sym_mode-image_xfm.mat", None])
+def test_affine_only_run_registers_its_own_syn(tmp_path, fake_register, xfm_type, name):
+    """V1 is held at the warped template, so a linear-only registration is never
+    reused: the prior registers with SyN, whatever anat2template_xfm_type is."""
+    step_input = StepInput(
+        input_file=tmp_path / "t1w.nii.gz",
+        working_dir=tmp_path,
+        config={"registration": {"anat2template_xfm_type": xfm_type}},
+        metadata={},
+    )
+    xfm = _xfm(tmp_path, name) if name else None
+    got = anatomical.surface_prior_transform(
+        step_input, tmp_path / "t1w.nii.gz", tmp_path / "mask.nii.gz", xfm, tmp_path / "reg"
+    )
+    assert got.source == "registered" and got.xfm != xfm
+    (call,) = fake_register
+    assert call["xfm_type"] == "syn"
 
 
 def test_registration_off_passthrough_is_not_reused(tmp_path, fake_register):
